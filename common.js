@@ -69,6 +69,11 @@ export const ROLE_LABELS = {
   forward: 'Dịch giả xuôi'
 };
 
+// Danh sách Email mặc định luôn được phép đăng nhập trang Điều phối viên
+export const ALLOWED_COORDINATOR_EMAILS = [
+  'hoangtran1483@gmail.com'
+];
+
 export const DEFAULT_SOURCE_ITEMS = [
   { id: 'TITLE', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'Back Pain Attitudes Questionnaire - 10 item' },
   { id: 'INST_1', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'Please answer all questions' },
@@ -441,6 +446,7 @@ export function initPageAuth(pageKey, renderCallback) {
 
 async function resolveUserProfileAndRoute(user) {
   const emailLower = (user.email || '').trim().toLowerCase();
+  const isAllowedCoordinatorEmail = ALLOWED_COORDINATOR_EMAILS.includes(emailLower);
   const snap = await getDocs(getAccountsCol());
   const allAccounts = [];
   snap.forEach(d => allAccounts.push({ id: d.id, ...d.data() }));
@@ -450,7 +456,7 @@ async function resolveUserProfileAndRoute(user) {
   );
 
   if (currentPageKey === 'coordinator') {
-    if (!matched && allAccounts.length === 0) {
+    if (!matched && (isAllowedCoordinatorEmail || allAccounts.length === 0)) {
       matched = {
         id: user.uid,
         authUid: user.uid,
@@ -464,6 +470,15 @@ async function resolveUserProfileAndRoute(user) {
       };
       await setDoc(getAccountDoc(user.uid), matched, { merge: true });
       allAccounts.push(matched);
+    } else if (matched && isAllowedCoordinatorEmail && normalizeRole(matched.role) !== 'coordinator') {
+      matched.role = 'coordinator';
+      matched.authUid = user.uid;
+      matched.profileCompleted = true;
+      await setDoc(getAccountDoc(matched.id), {
+        role: 'coordinator',
+        authUid: user.uid,
+        profileCompleted: true
+      }, { merge: true });
     }
 
     if (!matched || normalizeRole(matched.role) !== 'coordinator') {
