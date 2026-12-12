@@ -159,9 +159,6 @@ function copyInviteInfo(accId) {
   document.body.removeChild(ta);
   showToast(`Đã sao chép thông tin mời cho ${displayName}.`, 'success');
 }
-  document.body.removeChild(ta);
-  showToast(`Đã sao chép thông tin mời cho ${acc.name}.`, 'success');
-}
 
 function openSourceModal() {
   const body = document.getElementById('source-modal-body');
