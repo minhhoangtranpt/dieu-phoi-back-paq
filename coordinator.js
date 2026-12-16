@@ -367,7 +367,7 @@ function renderOverview() {
           <div class="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
             ${forwardAccounts.map(acc => {
               const p = calcForwardProgress(acc.id);
-              const subs = getForwardSubmissionsForUser(acc.id, acc.email);
+              const subs = getForwardSubmissionsForUser(acc.id, acc.email, acc.authUid);
               const latest = subs[0] || null;
               const displayName = formatFullNameWithDegree(acc.name, acc.degree) || acc.email;
               return `
