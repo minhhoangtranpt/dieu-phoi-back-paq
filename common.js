@@ -727,26 +727,14 @@ function startRealtimeListeners() {
 
   activeUnsubscribers = [unsubAccounts, unsubItems, unsubDrafts, unsubSubmissionHistory];
 }
-export function getForwardSubmissionsForUser(translatorKey, email = '', uid = '') {
-  const cleanKey = String(translatorKey || '').trim();
-  const cleanEmail = String(email || '').trim().toLowerCase();
-  const cleanUid = String(uid || '').trim();
-  return state.forwardSubmissions.filter(sub => {
-    const subEmail = String(sub.submittedByEmail || '').trim().toLowerCase();
-    return (
-      (cleanKey && (sub.translatorKey === cleanKey || sub.submittedByUid === cleanKey)) ||
-      (cleanUid && (sub.submittedByUid === cleanUid || sub.translatorKey === cleanUid)) ||
-      (cleanEmail && subEmail === cleanEmail)
-    );
-  });
-}
 
-export function getMyForwardSubmissions() {
-  const myKey = getMyTranslatorKey();
-  const myEmail = ((fbUser && fbUser.email) || (state.currentUser && state.currentUser.email) || '').trim().toLowerCase();
-  const myUid = (fbUser && fbUser.uid) || (state.currentUser && state.currentUser.authUid) || '';
-  return getForwardSubmissionsForUser(myKey, myEmail, myUid);
-}
+function smartRefreshUI() {
+  const activeEl = document.activeElement;
+  const isTyping = activeEl && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT');
+  if (!isTyping) {
+    triggerRender();
+    return;
+  }
   const myKey = getMyTranslatorKey();
   document.querySelectorAll('[data-bind-forward]').forEach(el => {
     if (el === activeEl) return;
@@ -859,12 +847,15 @@ export function calcForwardProgress(translatorKey = getMyTranslatorKey()) {
   return { total, completed, percent };
 }
 
-export function getForwardSubmissionsForUser(translatorKey, email = '') {
+export function getForwardSubmissionsForUser(translatorKey, email = '', uid = '') {
+  const cleanKey = String(translatorKey || '').trim();
   const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanUid = String(uid || '').trim();
   return state.forwardSubmissions.filter(sub => {
     const subEmail = String(sub.submittedByEmail || '').trim().toLowerCase();
     return (
-      (translatorKey && sub.translatorKey === translatorKey) ||
+      (cleanKey && (sub.translatorKey === cleanKey || sub.submittedByUid === cleanKey)) ||
+      (cleanUid && (sub.submittedByUid === cleanUid || sub.translatorKey === cleanUid)) ||
       (cleanEmail && subEmail === cleanEmail)
     );
   });
@@ -873,7 +864,8 @@ export function getForwardSubmissionsForUser(translatorKey, email = '') {
 export function getMyForwardSubmissions() {
   const myKey = getMyTranslatorKey();
   const myEmail = ((fbUser && fbUser.email) || (state.currentUser && state.currentUser.email) || '').trim().toLowerCase();
-  return getForwardSubmissionsForUser(myKey, myEmail);
+  const myUid = (fbUser && fbUser.uid) || (state.currentUser && state.currentUser.authUid) || '';
+  return getForwardSubmissionsForUser(myKey, myEmail, myUid);
 }
 
 export function hasItemDraft(id) {
@@ -1633,6 +1625,35 @@ export function buildSubmittedListHTML(submissionsList) {
               </div>
               <div class="flex items-center gap-2 flex-wrap">
                 ${isComplete ? `
+                  <button type="button" onclick="event.preventDefault(); event.stopPropagation(); downloadSubmittedTranslationExcel('${escapeAttr(sub.id)}')" class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-sky-300 bg-white hover:bg-sky-50 text-sky-900 transition">
+                    Tải Excel
+                  </button>
+                ` : ''}
+                <span class="px-2.5 py-0.5 text-xs font-bold rounded-full ${isComplete ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}">
+                  ${compCnt}/${totalCnt} mục
+                </span>
+              </div>
+            </summary>
+            <div class="overflow-x-auto border-t border-sky-100">
+              <table class="w-full border-collapse text-sm">
+                <thead>
+                  <tr class="bg-sky-50/50 text-sky-900 border-b border-sky-200 text-xs uppercase tracking-wider">
+                    <th class="py-2.5 px-3 text-center w-14">STT</th>
+                    <th class="py-2.5 px-3 text-left">Bản gốc Tiếng Anh</th>
+                    <th class="py-2.5 px-3 text-left">Bản dịch Tiếng Việt</th>
+                    <th class="py-2.5 px-3 text-left">Ghi chú</th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+            </div>
+          </details>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
 function matchesSubmissionFilter(sub, filterKey) {
   if (!filterKey || filterKey === 'ALL') return true;
   const keyLower = String(filterKey).trim().toLowerCase();
