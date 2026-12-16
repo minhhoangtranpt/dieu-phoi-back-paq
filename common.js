@@ -75,26 +75,26 @@ export const ALLOWED_COORDINATOR_EMAILS = [
 ];
 
 export const DEFAULT_SOURCE_ITEMS = [
-  { id: 'TITLE', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'Back Pain Attitudes Questionnaire - 10 item' },
+  { id: 'TITLE', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'Back pain attitudes questionnaire - 10 item' },
   { id: 'INST_1', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'Please answer all questions' },
   { id: 'INST_2', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'Mark your answers like this ☑' },
   { id: 'INST_3', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'If you make a mistake, do this ☒ then tick the correct response ☑' },
   { id: 'SCALE_PROMPT', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'Please rate each statement as:' },
   { id: 'SCALE_1', group: 'B', groupLabel: 'Thang đo 5 mức độ', source: 'False' },
-  { id: 'SCALE_2', group: 'B', groupLabel: 'Thang đo 5 mức độ', source: 'Possibly False' },
+  { id: 'SCALE_2', group: 'B', groupLabel: 'Thang đo 5 mức độ', source: 'Possibly false' },
   { id: 'SCALE_3', group: 'B', groupLabel: 'Thang đo 5 mức độ', source: 'Unsure' },
-  { id: 'SCALE_4', group: 'B', groupLabel: 'Thang đo 5 mức độ', source: 'Possibly True' },
+  { id: 'SCALE_4', group: 'B', groupLabel: 'Thang đo 5 mức độ', source: 'Possibly true' },
   { id: 'SCALE_5', group: 'B', groupLabel: 'Thang đo 5 mức độ', source: 'True' },
-  { id: 'SEC_1', group: 'C', groupLabel: 'Các phần & 10 mục', source: 'THESE QUESTIONS ARE ABOUT YOUR OWN BACK' },
+  { id: 'SEC_1', group: 'C', groupLabel: 'Các phần & 10 mục', source: 'These questions are about your own back' },
   { id: 'ITEM_1', group: 'C', groupLabel: 'Các phần & 10 mục', source: '1. It is easy to injure your back' },
   { id: 'ITEM_2', group: 'C', groupLabel: 'Các phần & 10 mục', source: '2. You could injure your back if you are not careful' },
-  { id: 'SEC_2', group: 'C', groupLabel: 'Các phần & 10 mục', source: 'THESE QUESTIONS ARE ABOUT BACK PAIN IN GENERAL' },
+  { id: 'SEC_2', group: 'C', groupLabel: 'Các phần & 10 mục', source: 'These questions are about back pain in general' },
   { id: 'ITEM_3', group: 'C', groupLabel: 'Các phần & 10 mục', source: '3. Back pain means that you have injured your back' },
   { id: 'ITEM_4', group: 'C', groupLabel: 'Các phần & 10 mục', source: '4. A twinge in your back can be the first sign of a serious injury' },
-  { id: 'SEC_3', group: 'C', groupLabel: 'Các phần & 10 mục', source: 'THESE QUESTIONS ARE ABOUT WHAT YOU SHOULD DO IF YOU HAVE BACK PAIN' },
+  { id: 'SEC_3', group: 'C', groupLabel: 'Các phần & 10 mục', source: 'These questions are about what you should do if you have back pain' },
   { id: 'ITEM_5', group: 'C', groupLabel: 'Các phần & 10 mục', source: '5. If you have back pain you should avoid exercise' },
   { id: 'ITEM_6', group: 'C', groupLabel: 'Các phần & 10 mục', source: '6. If you have back pain you should try to stay active' },
-  { id: 'SEC_4', group: 'C', groupLabel: 'Các phần & 10 mục', source: 'THESE QUESTIONS ARE ABOUT RECOVERING FROM BACK PAIN' },
+  { id: 'SEC_4', group: 'C', groupLabel: 'Các phần & 10 mục', source: 'These questions are about recovering from back pain' },
   { id: 'ITEM_7', group: 'C', groupLabel: 'Các phần & 10 mục', source: '7. Focussing on things other than your back helps you to recover from back pain' },
   { id: 'ITEM_8', group: 'C', groupLabel: 'Các phần & 10 mục', source: '8. Expecting your back pain to get better helps you to recover from back pain' },
   { id: 'ITEM_9', group: 'C', groupLabel: 'Các phần & 10 mục', source: '9. Once you have had back pain there is always a weakness' },
@@ -115,6 +115,9 @@ let currentRenderCallback = () => {};
 let currentSubmittedModalFilterKey = 'ALL';
 let pendingProfileUser = null;
 let pendingAllAccounts = [];
+let autoSaveTimer = null;
+let isAutoSaving = false;
+let hasQueuedAutoSave = false;
 
 export function getAuthInstance() { return auth; }
 export function getDbInstance() { return db; }
@@ -692,13 +695,14 @@ function startRealtimeListeners() {
       const list = [];
       snap.forEach(d => {
         const rec = { id: d.id, ...d.data() };
-        const isForwardRec = !rec.roleKey || rec.roleKey === 'forward' || rec.roleKey === 't1' || rec.roleKey === 't2';
+        const rk = String(rec.roleKey || '').trim().toLowerCase();
+        const isForwardRec = !rk || rk === 'forward' || rk === 't1' || rk === 't2';
         if (!isForwardRec) return;
 
         if (!isCoord) {
           const recEmail = String(rec.submittedByEmail || '').trim().toLowerCase();
           const isMine =
-            (rec.translatorKey && rec.translatorKey === myKey) ||
+            (rec.translatorKey && (rec.translatorKey === myKey || (fbUser && rec.translatorKey === fbUser.uid))) ||
             (rec.submittedByUid && fbUser && rec.submittedByUid === fbUser.uid) ||
             (recEmail && recEmail === myEmail);
           if (!isMine) return;
@@ -707,21 +711,42 @@ function startRealtimeListeners() {
       });
       list.sort((a, b) => getTimestampMs(b.serverTimestamp || b.submittedAt) - getTimestampMs(a.serverTimestamp || a.submittedAt));
       state.forwardSubmissions = list;
-      if (state.currentUser) smartRefreshUI();
+      if (state.currentUser) {
+        smartRefreshUI();
+        const modal = document.getElementById('submitted-preview-modal');
+        if (modal && !modal.classList.contains('hidden')) {
+          renderSubmittedModalContent();
+        }
+      }
     },
-    (err) => console.error('Submission history snapshot error:', err)
+    (err) => {
+      console.error('Submission history snapshot error:', err);
+      showToast('Không thể tải lịch sử bản dịch đã gửi từ hệ thống.', 'error');
+    }
   );
 
   activeUnsubscribers = [unsubAccounts, unsubItems, unsubDrafts, unsubSubmissionHistory];
 }
+export function getForwardSubmissionsForUser(translatorKey, email = '', uid = '') {
+  const cleanKey = String(translatorKey || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanUid = String(uid || '').trim();
+  return state.forwardSubmissions.filter(sub => {
+    const subEmail = String(sub.submittedByEmail || '').trim().toLowerCase();
+    return (
+      (cleanKey && (sub.translatorKey === cleanKey || sub.submittedByUid === cleanKey)) ||
+      (cleanUid && (sub.submittedByUid === cleanUid || sub.translatorKey === cleanUid)) ||
+      (cleanEmail && subEmail === cleanEmail)
+    );
+  });
+}
 
-function smartRefreshUI() {
-  const activeEl = document.activeElement;
-  const isTyping = activeEl && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT');
-  if (!isTyping) {
-    triggerRender();
-    return;
-  }
+export function getMyForwardSubmissions() {
+  const myKey = getMyTranslatorKey();
+  const myEmail = ((fbUser && fbUser.email) || (state.currentUser && state.currentUser.email) || '').trim().toLowerCase();
+  const myUid = (fbUser && fbUser.uid) || (state.currentUser && state.currentUser.authUid) || '';
+  return getForwardSubmissionsForUser(myKey, myEmail, myUid);
+}
   const myKey = getMyTranslatorKey();
   document.querySelectorAll('[data-bind-forward]').forEach(el => {
     if (el === activeEl) return;
@@ -765,6 +790,14 @@ export function getItemOrdinal(itemId) {
 
 export function stripLeadingNumber(text) {
   return String(text || '').replace(/^\s*\d+\.\s*/, '');
+}
+
+// Định dạng kiểu viết hoa chữ cái đầu câu (Sentence case)
+export function toSentenceCase(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  const lower = clean.toLowerCase();
+  return lower.replace(/\p{L}/u, (ch) => ch.toUpperCase());
 }
 
 function getTimestampMs(val) {
@@ -847,6 +880,56 @@ export function hasItemDraft(id) {
   return Boolean(state.itemDrafts[id] && Object.keys(state.itemDrafts[id]).length > 0);
 }
 
+export function getDirtyItemIds() {
+  return Object.keys(state.itemDrafts).filter(id => hasItemDraft(id));
+}
+
+export function setAutoSaveStatusUI(status, detail = '') {
+  const el = document.getElementById('auto-save-status');
+  if (!el) return;
+  if (status === 'saving') {
+    el.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-amber-50 text-amber-800 border border-amber-200';
+    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span><span>Đang tự động lưu...</span>`;
+  } else if (status === 'error') {
+    el.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-rose-50 text-rose-700 border border-rose-200';
+    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>${escapeHtml(detail || 'Lỗi tự động lưu')}</span>`;
+  } else {
+    el.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200';
+    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span><span>${escapeHtml(detail || 'Đã tự động lưu')}</span>`;
+  }
+}
+
+function updateForwardLiveProgressUI() {
+  const orderedIds = getOrderedItemIds();
+  const total = orderedIds.length;
+  const completed = orderedIds.filter(id => (getForwardFieldValue(id, 'text') || '').trim().length > 0).length;
+  const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+  const isAllDone = total > 0 && completed >= total;
+
+  const badge = document.getElementById('forward-progress-badge');
+  if (badge) {
+    badge.textContent = `${completed}/${total} (${percent}%)`;
+  }
+
+  const submitBtn = document.getElementById('btn-submit-forward');
+  if (submitBtn) {
+    submitBtn.className = `px-4 py-2 text-sm font-bold rounded-xl shadow-sm transition ${
+      isAllDone ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-slate-200 hover:bg-slate-300 text-slate-600'
+    }`;
+    submitBtn.title = isAllDone
+      ? 'Gửi toàn bộ bản dịch cho Điều phối viên'
+      : 'Cần hoàn thành tất cả các mục trước khi gửi';
+  }
+
+  orderedIds.forEach(id => {
+    const numEl = document.getElementById(`row-num-${id}`);
+    if (numEl) {
+      const done = (getForwardFieldValue(id, 'text') || '').trim().length > 0;
+      numEl.className = `text-xs font-bold ${done ? 'text-emerald-700' : 'text-slate-500'}`;
+    }
+  });
+}
+
 export function updateForwardField(id, prop, value) {
   if (!state.items[id]) return;
   const myKey = getMyTranslatorKey();
@@ -860,13 +943,106 @@ export function updateForwardField(id, prop, value) {
     state.itemDrafts[id][prop] = value;
   }
 
-  const bar = document.getElementById(`save-bar-${id}`);
-  if (!bar) return;
-  const dirty = hasItemDraft(id);
-  const badge = bar.querySelector('[data-dirty-badge]');
-  const saveBtn = bar.querySelector('[data-save-btn]');
-  if (badge) badge.classList.toggle('hidden', !dirty);
-  if (saveBtn) saveBtn.disabled = !dirty;
+  updateForwardLiveProgressUI();
+
+  if (getDirtyItemIds().length > 0) {
+    setAutoSaveStatusUI('saving');
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = setTimeout(() => {
+      flushAutoSaveForwardDrafts();
+    }, 650);
+  } else {
+    clearTimeout(autoSaveTimer);
+    setAutoSaveStatusUI('saved');
+  }
+}
+
+export async function flushAutoSaveForwardDrafts() {
+  clearTimeout(autoSaveTimer);
+  const dirtyIds = getDirtyItemIds();
+  if (dirtyIds.length === 0) {
+    setAutoSaveStatusUI('saved');
+    return;
+  }
+  if (!isCloudReady()) {
+    setAutoSaveStatusUI('error', 'Chưa kết nối máy chủ');
+    return;
+  }
+  if (isAutoSaving) {
+    hasQueuedAutoSave = true;
+    return;
+  }
+
+  isAutoSaving = true;
+  setAutoSaveStatusUI('saving');
+
+  const myKey = getMyTranslatorKey();
+  const nowIso = new Date().toISOString();
+  const itemsPatch = {};
+  const snapshotToClear = {};
+
+  dirtyIds.forEach(id => {
+    const prevEntry = getSavedForwardEntry(myKey, id);
+    const draft = state.itemDrafts[id] || {};
+    const nextText = 'text' in draft ? draft.text : (prevEntry.text || '');
+    const nextNote = 'note' in draft ? draft.note : (prevEntry.note || '');
+    itemsPatch[id] = {
+      text: nextText,
+      note: nextNote,
+      updatedAt: nowIso
+    };
+    snapshotToClear[id] = { ...draft };
+  });
+
+  const payload = {
+    translatorId: myKey,
+    translatorName: formatFullNameWithDegree(state.currentUser && state.currentUser.name, state.currentUser && state.currentUser.degree) || (state.currentUser && state.currentUser.email) || '',
+    translatorEmail: (fbUser && fbUser.email) || (state.currentUser && state.currentUser.email) || '',
+    updatedAt: nowIso,
+    items: itemsPatch
+  };
+
+  try {
+    await setDoc(getForwardDraftDoc(myKey), payload, { merge: true });
+    if (!state.forwardDraftsByUser[myKey]) state.forwardDraftsByUser[myKey] = { id: myKey, items: {} };
+    if (!state.forwardDraftsByUser[myKey].items) state.forwardDraftsByUser[myKey].items = {};
+    Object.assign(state.forwardDraftsByUser[myKey].items, itemsPatch);
+
+    // Chỉ xóa bản nháp đối với các trường chưa bị gõ thêm trong lúc đang lưu
+    Object.entries(snapshotToClear).forEach(([id, sentDraft]) => {
+      if (!state.itemDrafts[id]) return;
+      Object.entries(sentDraft).forEach(([prop, sentVal]) => {
+        if (state.itemDrafts[id][prop] === sentVal) {
+          delete state.itemDrafts[id][prop];
+        }
+      });
+      if (Object.keys(state.itemDrafts[id]).length === 0) {
+        delete state.itemDrafts[id];
+      }
+    });
+
+    updateForwardLiveProgressUI();
+    const savedTime = new Date(nowIso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    setAutoSaveStatusUI('saved', `Đã tự động lưu lúc ${savedTime}`);
+  } catch (err) {
+    console.error('Error auto-saving forward drafts:', err);
+    setAutoSaveStatusUI('error', 'Lỗi tự động lưu');
+  } finally {
+    isAutoSaving = false;
+    if (hasQueuedAutoSave || getDirtyItemIds().length > 0) {
+      hasQueuedAutoSave = false;
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = setTimeout(() => {
+        flushAutoSaveForwardDrafts();
+      }, 400);
+    }
+  }
+}
+
+export function autoResizeTextarea(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight}px`;
 }
 
 export function confirmSaveItemDraft(id, afterSave = null) {
@@ -1119,7 +1295,7 @@ export async function downloadSubmittedTranslationExcel(versionId) {
     const snapItem = (sub.snapshot && sub.snapshot[id]) || { text: '', note: '' };
     return [
       idx + 1,
-      stripLeadingNumber(item.source || ''),
+      toSentenceCase(stripLeadingNumber(item.source || '')),
       stripLeadingNumber(snapItem.text || ''),
       snapItem.note || ''
     ];
@@ -1337,7 +1513,7 @@ export function buildOriginalSourceHTML() {
   const getSrc = (id) => {
     const it = state.items[id];
     if (!it) return '';
-    return escapeHtml((it.source || '').trim());
+    return escapeHtml(toSentenceCase(stripLeadingNumber(it.source || '')));
   };
   const sections = [
     { secId: 'SEC_1', items: [{ id: 'ITEM_1', num: 1 }, { id: 'ITEM_2', num: 2 }] },
@@ -1354,7 +1530,7 @@ export function buildOriginalSourceHTML() {
       </div>
       ${sections.map(sec => `
         <div class="space-y-2">
-          <div class="bg-sky-50 px-3 py-1.5 font-bold text-xs uppercase tracking-wide text-sky-950 rounded">${getSrc(sec.secId)}</div>
+          <div class="bg-sky-50 px-3 py-1.5 font-bold text-xs tracking-wide text-sky-950 rounded">${getSrc(sec.secId)}</div>
           <table class="w-full border-collapse text-xs">
             <thead>
               <tr class="border-b border-slate-300 text-slate-600">
@@ -1423,7 +1599,7 @@ export function buildSubmittedListHTML(submissionsList) {
           const item = state.items[id];
           const snapItem = (sub.snapshot && sub.snapshot[id]) || { text: '', note: '' };
           const referenceText = item && item.source
-            ? escapeHtml(stripLeadingNumber(item.source))
+            ? escapeHtml(toSentenceCase(stripLeadingNumber(item.source)))
             : '<em class="text-slate-400">Trống</em>';
           const translatedText = snapItem.text
             ? escapeHtml(stripLeadingNumber(snapItem.text))
@@ -1457,34 +1633,33 @@ export function buildSubmittedListHTML(submissionsList) {
               </div>
               <div class="flex items-center gap-2 flex-wrap">
                 ${isComplete ? `
-                  <button type="button" onclick="event.preventDefault(); event.stopPropagation(); downloadSubmittedTranslationExcel('${escapeAttr(sub.id)}')" class="px-2.5 py-1 rounded-lg text-xs font-semibold border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 transition">
-                    Tải Excel
-                  </button>
-                ` : ''}
-                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  ${compCnt}/${totalCnt} mục
-                </span>
-              </div>
-            </summary>
+function matchesSubmissionFilter(sub, filterKey) {
+  if (!filterKey || filterKey === 'ALL') return true;
+  const keyLower = String(filterKey).trim().toLowerCase();
+  const subKey = String(sub.translatorKey || '').trim();
+  const subUid = String(sub.submittedByUid || '').trim();
+  const subEmail = String(sub.submittedByEmail || '').trim().toLowerCase();
+  const subBy = String(sub.submittedBy || '').trim().toLowerCase();
 
-            <div class="p-4 sm:p-5 overflow-x-auto border-t border-sky-100">
-              <table class="w-full border-collapse text-sm">
-                <thead>
-                  <tr class="bg-sky-50 border-b border-sky-200 text-xs uppercase tracking-wider text-sky-900">
-                    <th class="py-2.5 px-3 text-center w-14">STT</th>
-                    <th class="py-2.5 px-3 text-left">Bản gốc Tiếng Anh</th>
-                    <th class="py-2.5 px-3 text-left">Bản dịch Tiếng Việt</th>
-                    <th class="py-2.5 px-3 text-left">Ghi chú</th>
-                  </tr>
-                </thead>
-                <tbody>${rowsHtml}</tbody>
-              </table>
-            </div>
-          </details>
-        `;
-      }).join('')}
-    </div>
-  `;
+  if (subKey === filterKey || subUid === filterKey || subEmail === keyLower || subBy === keyLower) {
+    return true;
+  }
+
+  // Nếu filterKey là ID tài khoản trên trang Điều phối viên, đối chiếu thêm theo email & authUid của tài khoản đó
+  const matchedAcc = state.accounts.find(a =>
+    a.id === filterKey ||
+    a.authUid === filterKey ||
+    String(a.email || '').trim().toLowerCase() === keyLower
+  );
+  if (matchedAcc) {
+    const accEmail = String(matchedAcc.email || '').trim().toLowerCase();
+    return (
+      (matchedAcc.id && subKey === matchedAcc.id) ||
+      (matchedAcc.authUid && (subUid === matchedAcc.authUid || subKey === matchedAcc.authUid)) ||
+      (accEmail && subEmail === accEmail)
+    );
+  }
+  return false;
 }
 
 function renderSubmittedModalContent() {
@@ -1493,7 +1668,7 @@ function renderSubmittedModalContent() {
   if (!bodyEl) return;
 
   const isCoord = isCoordinatorUser();
-  if (!isCoord) {
+  if (!isCoord || currentSubmittedModalFilterKey === 'MINE') {
     if (titleEl) titleEl.textContent = 'Lịch sử bản dịch xuôi đã gửi của tôi';
     bodyEl.innerHTML = buildSubmittedListHTML(getMyForwardSubmissions());
     return;
@@ -1502,10 +1677,7 @@ function renderSubmittedModalContent() {
   if (titleEl) titleEl.textContent = 'Lịch sử các bản dịch xuôi đã gửi';
   const filtered = currentSubmittedModalFilterKey === 'ALL'
     ? state.forwardSubmissions
-    : state.forwardSubmissions.filter(s =>
-        s.translatorKey === currentSubmittedModalFilterKey ||
-        String(s.submittedByEmail || '').toLowerCase() === currentSubmittedModalFilterKey.toLowerCase()
-      );
+    : state.forwardSubmissions.filter(s => matchesSubmissionFilter(s, currentSubmittedModalFilterKey));
 
   const uniqueTranslators = [];
   const seen = new Set();
@@ -1528,7 +1700,7 @@ function renderSubmittedModalContent() {
       </button>
       ${uniqueTranslators.map(t => {
         const active = currentSubmittedModalFilterKey === t.key;
-        const cnt = state.forwardSubmissions.filter(s => (s.translatorKey || String(s.submittedByEmail || '').toLowerCase() || s.submittedBy || 'unknown') === t.key).length;
+        const cnt = state.forwardSubmissions.filter(s => matchesSubmissionFilter(s, t.key)).length;
         return `
           <button type="button" onclick="switchSubmittedModalFilter('${escapeAttr(t.key)}')" class="px-3 py-1.5 text-xs font-semibold rounded-xl border transition ${
             active
@@ -1546,7 +1718,11 @@ function renderSubmittedModalContent() {
 }
 
 export function openSubmittedModal(filterKey = 'ALL') {
-  currentSubmittedModalFilterKey = isCoordinatorUser() ? (filterKey || 'ALL') : 'MINE';
+  if (!isCoordinatorUser() || filterKey === 'MINE') {
+    currentSubmittedModalFilterKey = 'MINE';
+  } else {
+    currentSubmittedModalFilterKey = filterKey || 'ALL';
+  }
   renderSubmittedModalContent();
   openModal('submitted-preview-modal');
 }
@@ -1601,6 +1777,8 @@ export function registerCommonWindowHandlers(extraHandlers = {}) {
     nextItem,
     goToItem,
     updateForwardField,
+    flushAutoSaveForwardDrafts,
+    autoResizeTextarea,
     confirmSaveItemDraft,
     confirmSubmitForwardTranslation,
     downloadSubmittedTranslationExcel,
