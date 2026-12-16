@@ -1277,9 +1277,9 @@ export async function downloadSubmittedTranslationExcel(versionId) {
 
   const headerRow = [
     'STT',
-    'Bản gốc Tiếng Anh',
-    'Bản dịch Tiếng Việt',
-    'Ghi chú'
+    'TIẾNG ANH',
+    'TIẾNG VIỆT',
+    'GHI CHÚ'
   ];
 
   const dataRows = orderedIds.map((id, idx) => {
@@ -1605,7 +1605,7 @@ export function buildSubmittedListHTML(submissionsList) {
               <td class="py-2.5 px-3 font-bold text-sky-900 align-top w-14 text-center">${idx + 1}</td>
               <td class="py-2.5 px-3 text-slate-700 align-top w-[35%] whitespace-pre-wrap">${referenceText}</td>
               <td class="py-2.5 px-3 text-sky-950 font-medium align-top w-[38%] whitespace-pre-wrap">${translatedText}</td>
-              <td class="py-2.5 px-3 text-slate-600 text-xs align-top whitespace-pre-wrap">${noteText}</td>
+              <td class="py-2.5 px-3 text-slate-600 align-top whitespace-pre-wrap">${noteText}</td>
             </tr>
           `;
         }).join('');
@@ -1639,9 +1639,9 @@ export function buildSubmittedListHTML(submissionsList) {
                 <thead>
                   <tr class="bg-sky-50/50 text-sky-900 border-b border-sky-200 text-xs uppercase tracking-wider">
                     <th class="py-2.5 px-3 text-center w-14">STT</th>
-                    <th class="py-2.5 px-3 text-left">Bản gốc Tiếng Anh</th>
-                    <th class="py-2.5 px-3 text-left">Bản dịch Tiếng Việt</th>
-                    <th class="py-2.5 px-3 text-left">Ghi chú</th>
+                    <th class="py-2.5 px-3 text-left">TIẾNG ANH</th>
+                    <th class="py-2.5 px-3 text-left">TIẾNG VIỆT</th>
+                    <th class="py-2.5 px-3 text-left">GHI CHÚ</th>
                   </tr>
                 </thead>
                 <tbody>${rowsHtml}</tbody>
