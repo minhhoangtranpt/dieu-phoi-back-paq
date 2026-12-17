@@ -1140,7 +1140,7 @@ export function confirmSubmitForwardTranslation() {
 
   openConfirmDialog(
     'Xác nhận gửi bản dịch xuôi',
-    `Bạn có chắc chắn muốn gửi toàn bộ bản dịch xuôi (${completedCount}/${totalCount} mục đã hoàn thành) cho Điều phối viên?`,
+    `Sau khi hoàn tất, bạn sẽ nhận được một bản sao của bản dịch qua địa chỉ email đã cung cấp, kèm theo đường liên kết xác nhận. Kính mong bạn kiểm tra nội dung và nhấn vào đường liên kết nếu đây đúng là bản dịch do bạn trực tiếp thực hiện.\n\nViệc xác nhận nhằm lưu lại minh chứng cho sự tham gia của bạn trong quá trình dịch thuật. Nếu nội dung đã chính xác về mặt thông tin người thực hiện, bạn chỉ cần nhấn vào đường liên kết, không cần thực hiện thêm bất kỳ thao tác nào. Trường hợp có sai sót hoặc đề xuất chỉnh sửa, bạn có thể phản hồi trực tiếp qua email.\n\nXin trân trọng cảm ơn sự hợp tác của bạn!`,
     async () => {
       try {
         const myKey = getMyTranslatorKey();
