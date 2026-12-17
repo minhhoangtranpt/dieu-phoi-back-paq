@@ -6,7 +6,7 @@
 import {
   state,
   ROLE_LABELS,
-  normalizeRole,
+  isAllowedCoordinatorEmail,
   isCloudReady,
   getAccountDoc,
   getItemDoc,
@@ -62,15 +62,21 @@ function setSubmissionsTranslatorFilter(key) {
 function openAccountModal(accId = null) {
   const title = document.getElementById('account-modal-title');
   const emailInput = document.getElementById('acc-email');
+  const roleSelect = document.getElementById('acc-role');
 
   if (accId) {
     const acc = state.accounts.find(a => a.id === accId);
     if (!acc) return;
+    const isCoordAcc = isAllowedCoordinatorEmail(acc.email);
     title.textContent = 'Chỉnh sửa thông tin tài khoản';
     document.getElementById('acc-id').value = acc.id;
     emailInput.value = acc.email;
     emailInput.readOnly = true;
-    document.getElementById('acc-role').value = normalizeRole(acc.role);
+    roleSelect.innerHTML = isCoordAcc
+      ? '<option value="coordinator">Điều phối viên (Mặc định)</option>'
+      : '<option value="forward">Dịch giả xuôi</option>';
+    roleSelect.value = isCoordAcc ? 'coordinator' : 'forward';
+    roleSelect.disabled = true;
     document.getElementById('acc-name').value = acc.name || '';
     document.getElementById('acc-degree').value = acc.degree || '';
     document.getElementById('acc-specialty').value = acc.specialty || '';
@@ -79,7 +85,9 @@ function openAccountModal(accId = null) {
     title.textContent = 'Cấp tài khoản chuyên gia mới';
     document.getElementById('account-form').reset();
     document.getElementById('acc-id').value = '';
-    document.getElementById('acc-role').value = 'forward';
+    roleSelect.innerHTML = '<option value="forward">Dịch giả xuôi</option>';
+    roleSelect.value = 'forward';
+    roleSelect.disabled = false;
     emailInput.readOnly = false;
   }
   openModal('account-modal');
@@ -89,7 +97,8 @@ async function saveAccountForm(e) {
   e.preventDefault();
   const existingId = document.getElementById('acc-id').value;
   const email = document.getElementById('acc-email').value.trim().toLowerCase();
-  const roleVal = normalizeRole(document.getElementById('acc-role').value);
+  // Khóa cứng: chỉ 2 email điều phối viên mặc định mới có vai trò coordinator
+  const roleVal = isAllowedCoordinatorEmail(email) ? 'coordinator' : 'forward';
   const nameVal = document.getElementById('acc-name').value.trim();
 
   openConfirmDialog(
@@ -129,6 +138,10 @@ async function saveAccountForm(e) {
 function confirmDeleteAccount(accId) {
   const acc = state.accounts.find(a => a.id === accId);
   if (!acc) return;
+  if (isAllowedCoordinatorEmail(acc.email)) {
+    showToast('Không thể xóa tài khoản Điều phối viên mặc định.', 'error');
+    return;
+  }
   openConfirmDialog(
     'Xác nhận xóa tài khoản',
     `Bạn có chắc chắn muốn thu hồi quyền truy cập của "${acc.name}" (${acc.email})?`,
@@ -146,7 +159,7 @@ function confirmDeleteAccount(accId) {
 function copyInviteInfo(accId) {
   const acc = state.accounts.find(a => a.id === accId);
   if (!acc) return;
-  const roleLabel = ROLE_LABELS[normalizeRole(acc.role)] || 'Dịch giả xuôi';
+  const roleLabel = ROLE_LABELS[isAllowedCoordinatorEmail(acc.email) ? 'coordinator' : 'forward'] || 'Dịch giả xuôi';
   const displayName = formatFullNameWithDegree(acc.name, acc.degree) || acc.email;
   const text = `Mời tham gia Chuyển ngữ - Back Pain Attitudes Questionnaire\n- Chuyên gia: ${displayName}\n- Vai trò: ${roleLabel}\n- Email Google được cấp quyền: ${acc.email}\n(Vui lòng mở đường dẫn trang làm việc và bấm "Đăng nhập bằng Google" bằng đúng địa chỉ Email trên)`;
   const ta = document.createElement('textarea');
@@ -330,7 +343,7 @@ function exportCSV() {
 // 4. RENDER CÁC TAB CỦA ĐIỀU PHỐI VIÊN
 // ============================================================================
 function renderOverview() {
-  const forwardAccounts = state.accounts.filter(a => normalizeRole(a.role) === 'forward');
+  const forwardAccounts = state.accounts.filter(a => !isAllowedCoordinatorEmail(a.email));
   const totalItems = getOrderedItemIds().length;
   const totalSubmissions = state.forwardSubmissions.length;
 
@@ -489,7 +502,7 @@ function renderAccounts() {
             </thead>
             <tbody class="divide-y divide-sky-50 text-sm">
               ${state.accounts.map(acc => {
-                const normRole = normalizeRole(acc.role);
+                const normRole = isAllowedCoordinatorEmail(acc.email) ? 'coordinator' : 'forward';
                 const displayName = formatFullNameWithDegree(acc.name, acc.degree) || acc.email;
                 return `
                   <tr class="hover:bg-sky-50/50 transition">
@@ -512,7 +525,7 @@ function renderAccounts() {
                       <button onclick="openAccountModal('${escapeAttr(acc.id)}')" class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition">
                         Sửa
                       </button>
-                      ${acc.email !== state.currentUser.email ? `
+                      ${!isAllowedCoordinatorEmail(acc.email) ? `
                         <button onclick="confirmDeleteAccount('${escapeAttr(acc.id)}')" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition">
                           Xóa
                         </button>
