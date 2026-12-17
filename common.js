@@ -54,7 +54,10 @@ export const firebaseConfig =
     : MANUAL_FIREBASE_CONFIG;
 
 // Chuẩn hóa vai trò: chỉ giữ Điều phối viên và Dịch giả xuôi (tương thích tài khoản cũ)
-export function normalizeRole(role) {
+export function normalizeRole(role, email = '') {
+  if (email) {
+    return isAllowedCoordinatorEmail(email) ? 'coordinator' : 'forward';
+  }
   if (role === 'coordinator' || role === 't12') return 'coordinator';
   return 'forward';
 }
@@ -69,10 +72,15 @@ export const ROLE_LABELS = {
   forward: 'Dịch giả xuôi'
 };
 
-// Danh sách Email mặc định luôn được phép đăng nhập trang Điều phối viên
+// Danh sách Email mặc định DUY NHẤT được phép có quyền Điều phối viên
 export const ALLOWED_COORDINATOR_EMAILS = [
-  'hoangtran1483@gmail.com'
+  'hoangtran1483@gmail.com',
+  'nghiencuukhoahoc.ltv@gmail.com'
 ];
+
+export function isAllowedCoordinatorEmail(email) {
+  return ALLOWED_COORDINATOR_EMAILS.includes(String(email || '').trim().toLowerCase());
+}
 
 export const DEFAULT_SOURCE_ITEMS = [
   { id: 'TITLE', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'Back pain attitudes questionnaire - 10 item' },
@@ -180,7 +188,8 @@ export const state = {
 };
 
 export function isCoordinatorUser() {
-  return Boolean(state.currentUser && normalizeRole(state.currentUser.role) === 'coordinator');
+  const email = (fbUser && fbUser.email) || (state.currentUser && state.currentUser.email) || '';
+  return Boolean(state.currentUser && isAllowedCoordinatorEmail(email));
 }
 
 export function getMyTranslatorKey() {
@@ -191,8 +200,8 @@ export function getMyTranslatorKey() {
 
 export function sortAccountsList(list) {
   return [...list].sort((a, b) => {
-    const ra = normalizeRole(a.role) === 'coordinator' ? 0 : 1;
-    const rb = normalizeRole(b.role) === 'coordinator' ? 0 : 1;
+    const ra = isAllowedCoordinatorEmail(a.email) ? 0 : 1;
+    const rb = isAllowedCoordinatorEmail(b.email) ? 0 : 1;
     if (ra !== rb) return ra - rb;
     return String(a.name || a.email || '').localeCompare(String(b.name || b.email || ''), 'vi');
   });
@@ -449,7 +458,7 @@ export function initPageAuth(pageKey, renderCallback) {
 
 async function resolveUserProfileAndRoute(user) {
   const emailLower = (user.email || '').trim().toLowerCase();
-  const isAllowedCoordinatorEmail = ALLOWED_COORDINATOR_EMAILS.includes(emailLower);
+  const isAllowedCoordinator = isAllowedCoordinatorEmail(emailLower);
   const snap = await getDocs(getAccountsCol());
   const allAccounts = [];
   snap.forEach(d => allAccounts.push({ id: d.id, ...d.data() }));
@@ -459,7 +468,14 @@ async function resolveUserProfileAndRoute(user) {
   );
 
   if (currentPageKey === 'coordinator') {
-    if (!matched && (isAllowedCoordinatorEmail || allAccounts.length === 0)) {
+    // Khóa cứng: CHỈ 2 email điều phối viên mặc định mới được vào trang Điều phối viên
+    if (!isAllowedCoordinator) {
+      await signOut(auth);
+      showLoginScreen('Tài khoản Google này không có quyền Điều phối viên.');
+      return;
+    }
+
+    if (!matched) {
       matched = {
         id: user.uid,
         authUid: user.uid,
@@ -473,7 +489,7 @@ async function resolveUserProfileAndRoute(user) {
       };
       await setDoc(getAccountDoc(user.uid), matched, { merge: true });
       allAccounts.push(matched);
-    } else if (matched && isAllowedCoordinatorEmail && normalizeRole(matched.role) !== 'coordinator') {
+    } else if (matched.role !== 'coordinator') {
       matched.role = 'coordinator';
       matched.authUid = user.uid;
       matched.profileCompleted = true;
@@ -483,21 +499,15 @@ async function resolveUserProfileAndRoute(user) {
         profileCompleted: true
       }, { merge: true });
     }
-
-    if (!matched || normalizeRole(matched.role) !== 'coordinator') {
-      await signOut(auth);
-      showLoginScreen('Tài khoản Google này không có quyền Điều phối viên.');
-      return;
-    }
   } else {
-    // Trang Dịch xuôi: cho phép mọi tài khoản Google đăng nhập trực tiếp không cần cấp quyền trước
+    // Trang Dịch xuôi: mọi tài khoản ngoài danh sách điều phối viên đều là Dịch giả xuôi
     if (!matched) {
       pendingAllAccounts = allAccounts;
       showProfileSetupScreen({
         id: user.uid,
         authUid: user.uid,
         email: emailLower,
-        role: 'forward',
+        role: isAllowedCoordinator ? 'coordinator' : 'forward',
         name: user.displayName || '',
         degree: '',
         specialty: '',
@@ -507,10 +517,19 @@ async function resolveUserProfileAndRoute(user) {
       return;
     }
 
+    // Nếu tài khoản khác vô tình có role coordinator trong DB thì hạ về forward
+    if (!isAllowedCoordinator && (matched.role === 'coordinator' || matched.role === 't12')) {
+      matched.role = 'forward';
+      try {
+        await setDoc(getAccountDoc(matched.id), { role: 'forward' }, { merge: true });
+      } catch (_) {}
+    }
+
     if (matched.profileCompleted === false || !String(matched.name || '').trim()) {
       pendingAllAccounts = allAccounts;
       showProfileSetupScreen({
         ...matched,
+        role: isAllowedCoordinator ? 'coordinator' : 'forward',
         authUid: user.uid,
         email: emailLower
       });
