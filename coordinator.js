@@ -1,36 +1,88 @@
 // ============================================================================
-// Logic riêng cho Trang Điều phối viên (coordinator.html)
-// Phiên bản tập trung: Tổng quan Dịch xuôi, Quản lý Tài khoản, Bản dịch đã gửi
+// Logic độc lập cho Trang Điều phối viên (coordinator.html)
+// Tích hợp đầy đủ kết nối, xác thực Google, quản lý & xuất Excel (không cần common.js)
 // ============================================================================
 
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
 import {
-  state,
-  ROLE_LABELS,
-  isAllowedCoordinatorEmail,
-  isCloudReady,
-  getAccountDoc,
-  getItemDoc,
-  getForwardDraftDoc,
-  getSubmissionHistoryDoc,
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signOut,
+  onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import {
+  getFirestore,
+  doc,
   setDoc,
   deleteDoc,
-  getOrderedItemIds,
-  formatSavedTime,
-  stripLeadingNumber,
-  formatFullNameWithDegree,
-  getSubmissionDisplayName,
-  calcForwardProgress,
-  getForwardSubmissionsForUser,
-  buildSubmittedListHTML,
-  openModal,
-  closeModal,
-  openConfirmDialog,
-  showToast,
-  escapeHtml,
-  escapeAttr,
-  registerCommonWindowHandlers,
-  bootPage
-} from './common.js';
+  onSnapshot,
+  collection,
+  getDocs
+} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+// ============================================================================
+// 1. CẤU HÌNH KẾT NỐI MÁY CHỦ DỮ LIỆU & DỮ LIỆU GỐC
+// ============================================================================
+const MANUAL_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyDTcb9gUB0bNRe9EKXhk0pTdc_gLlJe4l8",
+  authDomain: "chuyen-ngu-back-paq.firebaseapp.com",
+  projectId: "chuyen-ngu-back-paq",
+  storageBucket: "chuyen-ngu-back-paq.firebasestorage.app",
+  messagingSenderId: "265825247311",
+  appId: "1:265825247311:web:a4c1c38e2bec1ba82e0a3a",
+  measurementId: "G-FYMM0VVRYS"
+};
+
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'chuyen-ngu-back-paq';
+const firebaseConfig =
+  typeof __firebase_config !== 'undefined'
+    ? JSON.parse(__firebase_config)
+    : MANUAL_FIREBASE_CONFIG;
+
+const ROLE_LABELS = {
+  coordinator: 'Điều phối viên',
+  forward: 'Dịch giả xuôi'
+};
+
+// Danh sách Email mặc định DUY NHẤT được phép có quyền Điều phối viên
+const ALLOWED_COORDINATOR_EMAILS = [
+  'hoangtran1483@gmail.com',
+  'nghiencuukhoahoc.ltv@gmail.com'
+];
+
+function isAllowedCoordinatorEmail(email) {
+  return ALLOWED_COORDINATOR_EMAILS.includes(String(email || '').trim().toLowerCase());
+}
+
+const DEFAULT_SOURCE_ITEMS = [
+  { id: 'TITLE', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'Back pain attitudes questionnaire - 10 item' },
+  { id: 'INST_1', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'Please answer all questions' },
+  { id: 'INST_2', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'Mark your answers like this ☑' },
+  { id: 'INST_3', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'If you make a mistake, do this ☒ then tick the correct response ☑' },
+  { id: 'SCALE_PROMPT', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'Please rate each statement as:' },
+  { id: 'SCALE_1', group: 'B', groupLabel: 'Thang đo 5 mức độ', source: 'False' },
+  { id: 'SCALE_2', group: 'B', groupLabel: 'Thang đo 5 mức độ', source: 'Possibly false' },
+  { id: 'SCALE_3', group: 'B', groupLabel: 'Thang đo 5 mức độ', source: 'Unsure' },
+  { id: 'SCALE_4', group: 'B', groupLabel: 'Thang đo 5 mức độ', source: 'Possibly true' },
+  { id: 'SCALE_5', group: 'B', groupLabel: 'Thang đo 5 mức độ', source: 'True' },
+  { id: 'SEC_1', group: 'C', groupLabel: 'Các phần & 10 mục', source: 'These questions are about your own back' },
+  { id: 'ITEM_1', group: 'C', groupLabel: 'Các phần & 10 mục', source: '1. It is easy to injure your back' },
+  { id: 'ITEM_2', group: 'C', groupLabel: 'Các phần & 10 mục', source: '2. You could injure your back if you are not careful' },
+  { id: 'SEC_2', group: 'C', groupLabel: 'Các phần & 10 mục', source: 'These questions are about back pain in general' },
+  { id: 'ITEM_3', group: 'C', groupLabel: 'Các phần & 10 mục', source: '3. Back pain means that you have injured your back' },
+  { id: 'ITEM_4', group: 'C', groupLabel: 'Các phần & 10 mục', source: '4. A twinge in your back can be the first sign of a serious injury' },
+  { id: 'SEC_3', group: 'C', groupLabel: 'Các phần & 10 mục', source: 'These questions are about what you should do if you have back pain' },
+  { id: 'ITEM_5', group: 'C', groupLabel: 'Các phần & 10 mục', source: '5. If you have back pain you should avoid exercise' },
+  { id: 'ITEM_6', group: 'C', groupLabel: 'Các phần & 10 mục', source: '6. If you have back pain you should try to stay active' },
+  { id: 'SEC_4', group: 'C', groupLabel: 'Các phần & 10 mục', source: 'These questions are about recovering from back pain' },
+  { id: 'ITEM_7', group: 'C', groupLabel: 'Các phần & 10 mục', source: '7. Focussing on things other than your back helps you to recover from back pain' },
+  { id: 'ITEM_8', group: 'C', groupLabel: 'Các phần & 10 mục', source: '8. Expecting your back pain to get better helps you to recover from back pain' },
+  { id: 'ITEM_9', group: 'C', groupLabel: 'Các phần & 10 mục', source: '9. Once you have had back pain there is always a weakness' },
+  { id: 'ITEM_10', group: 'C', groupLabel: 'Các phần & 10 mục', source: '10. There is a high chance that an episode of back pain will not resolve' }
+];
 
 const COORDINATOR_TABS = ['overview', 'submissions', 'accounts'];
 
@@ -40,10 +92,905 @@ const TAB_META = {
   accounts:    { label: 'Quản lý Tài khoản' }
 };
 
+// ============================================================================
+// 2. BIẾN KẾT NỐI, THAM CHIẾU DỮ LIỆU & TRẠNG THÁI
+// ============================================================================
+let app = null;
+let auth = null;
+let db = null;
+let fbUser = null;
+let isCloudConnected = false;
+let activeUnsubscribers = [];
 let selectedTranslatorFilter = 'ALL';
+let currentSubmittedModalFilterKey = 'ALL';
+
+function isCloudReady() {
+  return Boolean(isCloudConnected && db && fbUser);
+}
+
+function getAccountsCol() {
+  return collection(db, 'artifacts', appId, 'public', 'data', 'beaton_accounts');
+}
+function getAccountDoc(id) {
+  return doc(db, 'artifacts', appId, 'public', 'data', 'beaton_accounts', id);
+}
+function getItemsCol() {
+  return collection(db, 'artifacts', appId, 'public', 'data', 'beaton_items');
+}
+function getItemDoc(itemId) {
+  return doc(db, 'artifacts', appId, 'public', 'data', 'beaton_items', itemId);
+}
+function getForwardDraftsCol() {
+  return collection(db, 'artifacts', appId, 'public', 'data', 'beaton_forward_drafts');
+}
+function getForwardDraftDoc(translatorKey) {
+  return doc(db, 'artifacts', appId, 'public', 'data', 'beaton_forward_drafts', translatorKey);
+}
+function getSubmissionHistoryCol() {
+  return collection(db, 'artifacts', appId, 'public', 'data', 'beaton_submission_history');
+}
+function getSubmissionHistoryDoc(versionId) {
+  return doc(db, 'artifacts', appId, 'public', 'data', 'beaton_submission_history', versionId);
+}
+
+function createEmptyItemsMap() {
+  const map = {};
+  DEFAULT_SOURCE_ITEMS.forEach((item, idx) => {
+    map[item.id] = {
+      id: item.id,
+      order: idx,
+      group: item.group,
+      groupLabel: item.groupLabel,
+      source: item.source
+    };
+  });
+  return map;
+}
+
+const state = {
+  currentUser: null,
+  activeTab: 'overview',
+  accounts: [],
+  items: createEmptyItemsMap(),
+  forwardDraftsByUser: {},
+  forwardSubmissions: []
+};
+
+function sortAccountsList(list) {
+  return [...list].sort((a, b) => {
+    const ra = isAllowedCoordinatorEmail(a.email) ? 0 : 1;
+    const rb = isAllowedCoordinatorEmail(b.email) ? 0 : 1;
+    if (ra !== rb) return ra - rb;
+    return String(a.name || a.email || '').localeCompare(String(b.name || b.email || ''), 'vi');
+  });
+}
+
+function getDegreeAbbreviation(degree) {
+  const raw = String(degree || '').trim();
+  if (!raw) return '';
+  const match = raw.match(/\(([^)]+)\)/);
+  const abbr = (match ? match[1] : raw).trim();
+  if (!abbr) return '';
+  return abbr.endsWith('.') ? abbr : `${abbr}.`;
+}
+
+function formatFullNameWithDegree(name, degree = '') {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return '';
+  const abbr = getDegreeAbbreviation(degree);
+  if (!abbr) return cleanName;
+  if (cleanName.toLowerCase().startsWith(abbr.toLowerCase())) {
+    return cleanName;
+  }
+  return `${abbr} ${cleanName}`;
+}
+
+function getSubmissionDisplayName(sub) {
+  if (!sub) return 'Người dịch xuôi';
+  const baseName = String(sub.submittedBy || '').trim();
+  let degree = sub.submittedByDegree || '';
+  if (!degree) {
+    const emailLower = String(sub.submittedByEmail || '').trim().toLowerCase();
+    const matchedAcc = state.accounts.find(a =>
+      (sub.translatorKey && a.id === sub.translatorKey) ||
+      (emailLower && String(a.email || '').trim().toLowerCase() === emailLower)
+    );
+    if (matchedAcc && matchedAcc.degree) {
+      degree = matchedAcc.degree;
+    }
+  }
+  return formatFullNameWithDegree(baseName, degree) || sub.submittedByEmail || 'Người dịch xuôi';
+}
 
 // ============================================================================
-// 1. ĐIỀU HƯỚNG TAB
+// 3. XÁC THỰC GOOGLE & LẮNG NGHE DỮ LIỆU THỜI GIAN THỰC
+// ============================================================================
+function hideLoadingScreen() {
+  const loader = document.getElementById('loading-screen');
+  if (loader) loader.classList.add('hidden');
+}
+
+function showLoginScreen(errorMessage = '') {
+  hideLoadingScreen();
+  const workEl = document.getElementById('workspace-wrapper');
+  if (workEl) workEl.classList.add('hidden');
+  const loginEl = document.getElementById('login-screen');
+  if (loginEl) loginEl.classList.remove('hidden');
+
+  const btn = document.getElementById('google-login-btn');
+  const btnText = document.getElementById('google-login-btn-text');
+  if (btn) btn.disabled = false;
+  if (btnText) btnText.textContent = 'Đăng nhập bằng Google';
+
+  const errBox = document.getElementById('login-error');
+  if (errBox) {
+    if (errorMessage) {
+      errBox.textContent = errorMessage;
+      errBox.classList.remove('hidden');
+    } else {
+      errBox.classList.add('hidden');
+    }
+  }
+}
+
+function showWorkspace() {
+  hideLoadingScreen();
+  const loginEl = document.getElementById('login-screen');
+  if (loginEl) loginEl.classList.add('hidden');
+  const workEl = document.getElementById('workspace-wrapper');
+  if (workEl) workEl.classList.remove('hidden');
+  updateHeaderUserBar();
+  renderCoordinatorPage();
+}
+
+function updateHeaderUserBar() {
+  const nameEl = document.getElementById('user-display-name');
+  if (!nameEl || !state.currentUser) return;
+  const email = (fbUser && fbUser.email) || state.currentUser.email || '';
+  const displayName = formatFullNameWithDegree(state.currentUser.name, state.currentUser.degree) || email || '—';
+  nameEl.innerHTML = `
+    <div class="text-xs font-bold text-sky-950 leading-tight">${escapeHtml(displayName)}</div>
+    ${email ? `<div class="text-[11px] font-mono text-sky-700 leading-tight">${escapeHtml(email)}</div>` : ''}
+  `;
+}
+
+function stopRealtimeListeners() {
+  activeUnsubscribers.forEach(fn => {
+    try { fn(); } catch (_) {}
+  });
+  activeUnsubscribers = [];
+}
+
+function formatGoogleAuthError(err) {
+  if (!err || !err.code) return 'Đăng nhập bằng Google thất bại. Vui lòng thử lại.';
+  switch (err.code) {
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Bạn đã đóng cửa sổ đăng nhập Google trước khi hoàn tất.';
+    case 'auth/operation-not-allowed':
+      return 'Phương thức đăng nhập bằng Google chưa được kích hoạt trên hệ thống.';
+    case 'auth/unauthorized-domain':
+      return 'Tên miền hiện tại chưa được cấp phép đăng nhập.';
+    case 'auth/network-request-failed':
+      return 'Lỗi kết nối mạng. Vui lòng kiểm tra Internet và thử lại.';
+    default:
+      return `Đăng nhập bằng Google thất bại (${err.code}).`;
+  }
+}
+
+async function handleGoogleLogin() {
+  const errBox = document.getElementById('login-error');
+  const btn = document.getElementById('google-login-btn');
+  const btnText = document.getElementById('google-login-btn-text');
+
+  if (!auth) {
+    showLoginScreen('Chưa kết nối được hệ thống xác thực.');
+    return;
+  }
+
+  if (errBox) errBox.classList.add('hidden');
+  if (btn) btn.disabled = true;
+  if (btnText) btnText.textContent = 'Đang kết nối Google...';
+
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+
+  try {
+    await signInWithPopup(auth, provider);
+  } catch (err) {
+    console.error('Google login error:', err);
+    if (err.code === 'auth/popup-blocked') {
+      try {
+        await signInWithRedirect(auth, provider);
+        return;
+      } catch (redirErr) {
+        console.error('Google redirect login error:', redirErr);
+        showLoginScreen(formatGoogleAuthError(redirErr));
+      }
+    } else {
+      showLoginScreen(formatGoogleAuthError(err));
+    }
+  }
+}
+
+function initCoordinatorAuth() {
+  if (!firebaseConfig || !firebaseConfig.apiKey) {
+    isCloudConnected = false;
+    const notice = document.getElementById('firebase-config-notice');
+    if (notice) notice.classList.remove('hidden');
+    showLoginScreen();
+    return;
+  }
+
+  try {
+    app = initializeApp(firebaseConfig);
+    auth = getAuth(app);
+    db = getFirestore(app);
+    isCloudConnected = true;
+
+    getRedirectResult(auth).catch((err) => {
+      console.error('Google redirect result error:', err);
+      showLoginScreen(formatGoogleAuthError(err));
+    });
+
+    let resolvedFirstAuth = false;
+    const fallbackTimer = setTimeout(() => {
+      if (!resolvedFirstAuth) showLoginScreen();
+    }, 6000);
+
+    onAuthStateChanged(auth, async (user) => {
+      resolvedFirstAuth = true;
+      clearTimeout(fallbackTimer);
+
+      if (!user || user.isAnonymous) {
+        if (user && user.isAnonymous) {
+          try { await signOut(auth); } catch (_) {}
+        }
+        fbUser = null;
+        state.currentUser = null;
+        stopRealtimeListeners();
+        showLoginScreen();
+        return;
+      }
+
+      fbUser = user;
+      try {
+        await resolveCoordinatorUserProfile(user);
+      } catch (err) {
+        console.error('Lỗi tải hồ sơ điều phối viên:', err);
+        showLoginScreen('Không thể đọc dữ liệu phân quyền từ hệ thống. Vui lòng kiểm tra kết nối và thử lại.');
+      }
+    });
+  } catch (err) {
+    console.error('Lỗi khởi tạo hệ thống:', err);
+    isCloudConnected = false;
+    showLoginScreen();
+  }
+}
+
+async function resolveCoordinatorUserProfile(user) {
+  const emailLower = (user.email || '').trim().toLowerCase();
+  if (!isAllowedCoordinatorEmail(emailLower)) {
+    await signOut(auth);
+    showLoginScreen('Tài khoản Google này không có quyền Điều phối viên.');
+    return;
+  }
+
+  const snap = await getDocs(getAccountsCol());
+  const allAccounts = [];
+  snap.forEach(d => allAccounts.push({ id: d.id, ...d.data() }));
+
+  let matched = allAccounts.find(
+    a => a.id === user.uid || a.authUid === user.uid || (a.email && a.email.trim().toLowerCase() === emailLower)
+  );
+
+  if (!matched) {
+    matched = {
+      id: user.uid,
+      authUid: user.uid,
+      email: emailLower,
+      role: 'coordinator',
+      name: user.displayName || emailLower.split('@')[0] || 'Điều phối viên',
+      degree: '',
+      specialty: '',
+      org: '',
+      profileCompleted: true
+    };
+    await setDoc(getAccountDoc(user.uid), matched, { merge: true });
+    allAccounts.push(matched);
+  } else if (matched.role !== 'coordinator' || matched.authUid !== user.uid) {
+    matched.role = 'coordinator';
+    matched.authUid = user.uid;
+    matched.profileCompleted = true;
+    await setDoc(getAccountDoc(matched.id), {
+      role: 'coordinator',
+      authUid: user.uid,
+      profileCompleted: true
+    }, { merge: true });
+  }
+
+  state.accounts = sortAccountsList(allAccounts);
+  state.currentUser = matched;
+  state.activeTab = 'overview';
+
+  startRealtimeListeners();
+  showWorkspace();
+}
+
+function startRealtimeListeners() {
+  stopRealtimeListeners();
+  if (!db || !fbUser) return;
+
+  const unsubAccounts = onSnapshot(
+    getAccountsCol(),
+    (snap) => {
+      const list = [];
+      snap.forEach(d => list.push({ id: d.id, ...d.data() }));
+      state.accounts = sortAccountsList(list);
+      if (state.currentUser) {
+        const updatedMe = state.accounts.find(
+          a => a.id === state.currentUser.id || a.email === state.currentUser.email
+        );
+        if (updatedMe) state.currentUser = updatedMe;
+        updateHeaderUserBar();
+        renderCoordinatorPage();
+      }
+    },
+    (err) => console.error('Accounts snapshot error:', err)
+  );
+
+  const unsubItems = onSnapshot(
+    getItemsCol(),
+    (snap) => {
+      snap.forEach(d => {
+        const id = d.id;
+        const incoming = d.data();
+        if (state.items[id]) {
+          state.items[id] = { ...state.items[id], ...incoming };
+        } else {
+          state.items[id] = {
+            id,
+            order: incoming.order ?? Object.keys(state.items).length,
+            group: incoming.group || 'CUSTOM',
+            groupLabel: incoming.groupLabel || 'Mục bổ sung',
+            source: incoming.source || '',
+            ...incoming
+          };
+        }
+      });
+      if (state.currentUser) renderCoordinatorPage();
+    },
+    (err) => console.error('Items snapshot error:', err)
+  );
+
+  const unsubDrafts = onSnapshot(
+    getForwardDraftsCol(),
+    (snap) => {
+      const map = {};
+      snap.forEach(d => {
+        map[d.id] = { id: d.id, ...d.data() };
+      });
+      state.forwardDraftsByUser = map;
+      if (state.currentUser) renderCoordinatorPage();
+    },
+    (err) => console.error('Forward drafts snapshot error:', err)
+  );
+
+  const unsubSubmissionHistory = onSnapshot(
+    getSubmissionHistoryCol(),
+    (snap) => {
+      const list = [];
+      snap.forEach(d => {
+        const rec = { id: d.id, ...d.data() };
+        const rk = String(rec.roleKey || '').trim().toLowerCase();
+        const isForwardRec = !rk || rk === 'forward' || rk === 't1' || rk === 't2';
+        if (!isForwardRec) return;
+        list.push(rec);
+      });
+      list.sort((a, b) => getTimestampMs(b.serverTimestamp || b.submittedAt) - getTimestampMs(a.serverTimestamp || a.submittedAt));
+      state.forwardSubmissions = list;
+      if (state.currentUser) {
+        renderCoordinatorPage();
+        const modal = document.getElementById('submitted-preview-modal');
+        if (modal && !modal.classList.contains('hidden')) {
+          renderSubmittedModalContent();
+        }
+      }
+    },
+    (err) => {
+      console.error('Submission history snapshot error:', err);
+      showToast('Không thể tải lịch sử bản dịch đã gửi từ hệ thống.', 'error');
+    }
+  );
+
+  activeUnsubscribers = [unsubAccounts, unsubItems, unsubDrafts, unsubSubmissionHistory];
+}
+
+async function handleLogout() {
+  stopRealtimeListeners();
+  state.currentUser = null;
+  try {
+    if (auth) await signOut(auth);
+  } catch (err) {
+    console.error('Sign out error:', err);
+  }
+  showLoginScreen();
+  showToast('Đã đăng xuất khỏi tài khoản.', 'info');
+}
+
+// ============================================================================
+// 4. TIỆN ÍCH DỮ LIỆU, XUẤT EXCEL & HIỂN THỊ BẢN ĐÃ GỬI
+// ============================================================================
+function getOrderedItemIds() {
+  return Object.values(state.items)
+    .filter(i => i.id !== 'ATTRIBUTION')
+    .sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999))
+    .map(i => i.id);
+}
+
+function stripLeadingNumber(text) {
+  return String(text || '').replace(/^\s*\d+\.\s*/, '');
+}
+
+function toSentenceCase(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  const lower = clean.toLowerCase();
+  return lower.replace(/\p{L}/u, (ch) => ch.toUpperCase());
+}
+
+function getTimestampMs(val) {
+  if (!val) return 0;
+  try {
+    if (typeof val.toDate === 'function') return val.toDate().getTime();
+    if (typeof val === 'object' && typeof val.seconds === 'number') return val.seconds * 1000;
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? 0 : d.getTime();
+  } catch (_) {
+    return 0;
+  }
+}
+
+function formatSavedTime(val) {
+  const ms = getTimestampMs(val);
+  if (!ms) return '';
+  try {
+    return new Date(ms).toLocaleString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric'
+    });
+  } catch (_) {
+    return '';
+  }
+}
+
+function getSavedForwardEntry(translatorKey, itemId) {
+  const docData = state.forwardDraftsByUser[translatorKey];
+  if (docData && docData.items && docData.items[itemId]) {
+    return docData.items[itemId];
+  }
+  return { text: '', note: '', updatedAt: '' };
+}
+
+function calcForwardProgress(translatorKey) {
+  const ids = getOrderedItemIds();
+  const total = ids.length;
+  const completed = ids.filter(id => (getSavedForwardEntry(translatorKey, id).text || '').trim().length > 0).length;
+  const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+  return { total, completed, percent };
+}
+
+function getForwardSubmissionsForUser(translatorKey, email = '', uid = '') {
+  const cleanKey = String(translatorKey || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanUid = String(uid || '').trim();
+  return state.forwardSubmissions.filter(sub => {
+    const subEmail = String(sub.submittedByEmail || '').trim().toLowerCase();
+    return (
+      (cleanKey && (sub.translatorKey === cleanKey || sub.submittedByUid === cleanKey)) ||
+      (cleanUid && (sub.submittedByUid === cleanUid || sub.translatorKey === cleanUid)) ||
+      (cleanEmail && subEmail === cleanEmail)
+    );
+  });
+}
+
+let sheetJsPromise = null;
+
+function loadSheetJS() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  if (sheetJsPromise) return sheetJsPromise;
+
+  sheetJsPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+    script.async = true;
+    script.onload = () => {
+      if (window.XLSX) resolve(window.XLSX);
+      else reject(new Error('Không khởi tạo được thư viện Excel.'));
+    };
+    script.onerror = () => reject(new Error('Không thể tải thư viện Excel.'));
+    document.head.appendChild(script);
+  });
+
+  return sheetJsPromise;
+}
+
+async function exportRowsToExcelFile(filenameBase, sheetName, metaRows, headerRow, dataRows) {
+  const allRows = [...metaRows, [], headerRow, ...dataRows];
+  try {
+    const XLSX = await loadSheetJS();
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(allRows);
+    ws['!cols'] = [
+      { wch: 8 },
+      { wch: 48 },
+      { wch: 48 },
+      { wch: 32 }
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
+    XLSX.writeFile(wb, `${filenameBase}.xlsx`);
+    showToast(`Đã tải xuống tệp Excel (${filenameBase}.xlsx).`, 'success');
+  } catch (err) {
+    console.warn('Chuyển sang xuất CSV UTF-8 BOM do không tải được SheetJS:', err);
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csvLines = allRows.map(row => row.map(esc).join(',')).join('\n');
+    const blob = new Blob(['\uFEFF' + csvLines], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${filenameBase}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(`Đã tải xuống tệp bảng tính (${filenameBase}.csv).`, 'success');
+  }
+}
+
+async function downloadSubmittedTranslationExcel(versionId) {
+  const sub = state.forwardSubmissions.find(x => x.id === versionId);
+  if (!sub) {
+    showToast('Không tìm thấy bản dịch đã gửi để tải xuống.', 'error');
+    return;
+  }
+
+  const orderedIds = getOrderedItemIds();
+  const totalCount = sub.totalCount ?? orderedIds.length;
+  const completedCount = sub.completedCount ?? orderedIds.filter(id => ((sub.snapshot && sub.snapshot[id] && sub.snapshot[id].text) || '').trim().length > 0).length;
+  if (completedCount < totalCount) {
+    showToast('Chỉ được tải Excel đối với bản dịch đã hoàn thành đầy đủ tất cả các mục.', 'error');
+    return;
+  }
+
+  const sentTime = formatSavedTime(sub.serverTimestamp || sub.submittedAt) || '—';
+  const senderDisplayName = getSubmissionDisplayName(sub);
+  const metaRows = [
+    ['BẢN DỊCH XUÔI ĐÃ GỬI BACK-PAQ-10', ''],
+    ['Người gửi', `${senderDisplayName}${sub.submittedByEmail ? ` (${sub.submittedByEmail})` : ''}`],
+    ['Thời gian gửi', sentTime],
+    ['Tiến độ hoàn thành', `${completedCount}/${totalCount} mục`]
+  ];
+
+  const headerRow = ['STT', 'TIẾNG ANH', 'TIẾNG VIỆT', 'GHI CHÚ'];
+  const dataRows = orderedIds.map((id, idx) => {
+    const item = state.items[id] || {};
+    const snapItem = (sub.snapshot && sub.snapshot[id]) || { text: '', note: '' };
+    return [
+      idx + 1,
+      toSentenceCase(stripLeadingNumber(item.source || '')),
+      stripLeadingNumber(snapItem.text || ''),
+      snapItem.note || ''
+    ];
+  });
+
+  const safeName = String(senderDisplayName || 'DichXuoi').replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 28);
+  const dateStamp = (sub.submittedAt || new Date().toISOString()).slice(0, 10);
+  await exportRowsToExcelFile(`BanDichXuoi_${safeName}_${dateStamp}`, 'BanDichXuoi', metaRows, headerRow, dataRows);
+}
+
+function buildOriginalSourceHTML() {
+  const getSrc = (id) => {
+    const it = state.items[id];
+    if (!it) return '';
+    return escapeHtml(toSentenceCase(stripLeadingNumber(it.source || '')));
+  };
+  const sections = [
+    { secId: 'SEC_1', items: [{ id: 'ITEM_1', num: 1 }, { id: 'ITEM_2', num: 2 }] },
+    { secId: 'SEC_2', items: [{ id: 'ITEM_3', num: 3 }, { id: 'ITEM_4', num: 4 }] },
+    { secId: 'SEC_3', items: [{ id: 'ITEM_5', num: 5 }, { id: 'ITEM_6', num: 6 }] },
+    { secId: 'SEC_4', items: [{ id: 'ITEM_7', num: 7 }, { id: 'ITEM_8', num: 8 }, { id: 'ITEM_9', num: 9 }, { id: 'ITEM_10', num: 10 }] }
+  ];
+
+  return `
+    <div class="bg-white p-6 sm:p-8 rounded-xl border border-sky-200 shadow-sm max-w-3xl mx-auto text-slate-900 space-y-5">
+      <div class="border-b-2 border-sky-800 pb-3">
+        <h2 class="text-xl font-bold text-sky-950">${getSrc('TITLE')}</h2>
+        <p class="text-xs text-slate-600 mt-1">${getSrc('INST_1')} • ${getSrc('INST_2')} • ${getSrc('INST_3')}</p>
+      </div>
+      ${sections.map(sec => `
+        <div class="space-y-2">
+          <div class="bg-sky-50 px-3 py-1.5 font-bold text-xs tracking-wide text-sky-950 rounded">${getSrc(sec.secId)}</div>
+          <table class="w-full border-collapse text-xs">
+            <thead>
+              <tr class="border-b border-slate-300 text-slate-600">
+                <th class="text-left py-2 pr-2 font-medium w-1/2">${getSrc('SCALE_PROMPT')}</th>
+                <th class="text-center py-2 px-1 w-[10%]">${getSrc('SCALE_1')}</th>
+                <th class="text-center py-2 px-1 w-[10%]">${getSrc('SCALE_2')}</th>
+                <th class="text-center py-2 px-1 w-[10%]">${getSrc('SCALE_3')}</th>
+                <th class="text-center py-2 px-1 w-[10%]">${getSrc('SCALE_4')}</th>
+                <th class="text-center py-2 px-1 w-[10%]">${getSrc('SCALE_5')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${sec.items.map(itObj => `
+                <tr class="border-b border-slate-200">
+                  <td class="py-2.5 pr-2 font-medium text-slate-800">${itObj.num}. ${stripLeadingNumber(getSrc(itObj.id))}</td>
+                  <td class="text-center py-2.5"><span class="inline-block w-4 h-4 border border-slate-500 rounded-sm"></span></td>
+                  <td class="text-center py-2.5"><span class="inline-block w-4 h-4 border border-slate-500 rounded-sm"></span></td>
+                  <td class="text-center py-2.5"><span class="inline-block w-4 h-4 border border-slate-500 rounded-sm"></span></td>
+                  <td class="text-center py-2.5"><span class="inline-block w-4 h-4 border border-slate-500 rounded-sm"></span></td>
+                  <td class="text-center py-2.5"><span class="inline-block w-4 h-4 border border-slate-500 rounded-sm"></span></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function openOriginalPreviewModal() {
+  const body = document.getElementById('original-preview-modal-body');
+  if (body) body.innerHTML = buildOriginalSourceHTML();
+  openModal('original-preview-modal');
+}
+
+function buildSubmittedListHTML(submissionsList) {
+  const list = Array.isArray(submissionsList) ? submissionsList : [];
+  if (list.length === 0) {
+    return `
+      <div class="bg-white p-8 rounded-xl border border-sky-200 text-center space-y-2 max-w-2xl mx-auto">
+        <div class="text-base font-bold text-sky-950">Bản dịch xuôi đã gửi</div>
+        <p class="text-sm text-amber-700">Chưa có bản dịch nào được gửi cho Điều phối viên.</p>
+      </div>
+    `;
+  }
+
+  const orderedIds = getOrderedItemIds();
+  const totalVersions = list.length;
+
+  return `
+    <div class="space-y-4">
+      <div class="text-xs font-semibold text-sky-800">
+        Tổng cộng ${totalVersions} bản đã gửi (sắp xếp từ mới tới cũ)
+      </div>
+      ${list.map((sub, vIdx) => {
+        const versionNum = totalVersions - vIdx;
+        const isLatest = vIdx === 0;
+        const displayTime = formatSavedTime(sub.serverTimestamp || sub.submittedAt) || '—';
+        const totalCnt = sub.totalCount ?? orderedIds.length;
+        const compCnt = sub.completedCount ?? orderedIds.filter(id => ((sub.snapshot && sub.snapshot[id] && sub.snapshot[id].text) || '').trim().length > 0).length;
+        const isComplete = compCnt >= totalCnt && totalCnt > 0;
+
+        const rowsHtml = orderedIds.map((id, idx) => {
+          const item = state.items[id];
+          const snapItem = (sub.snapshot && sub.snapshot[id]) || { text: '', note: '' };
+          const referenceText = item && item.source
+            ? escapeHtml(toSentenceCase(stripLeadingNumber(item.source)))
+            : '<em class="text-slate-400">Trống</em>';
+          const translatedText = snapItem.text
+            ? escapeHtml(stripLeadingNumber(snapItem.text))
+            : '<em class="text-slate-400">Trống</em>';
+          const noteText = snapItem.note
+            ? escapeHtml(snapItem.note)
+            : '<span class="text-slate-400">—</span>';
+
+          return `
+            <tr class="border-b border-sky-100 hover:bg-sky-50/40">
+              <td class="py-2.5 px-3 font-bold text-sky-900 align-middle w-14 text-center">${idx + 1}</td>
+              <td class="py-2.5 px-3 text-left text-slate-700 align-middle w-[35%] whitespace-pre-wrap">${referenceText}</td>
+              <td class="py-2.5 px-3 text-left text-sky-950 font-medium align-middle w-[38%] whitespace-pre-wrap">${translatedText}</td>
+              <td class="py-2.5 px-3 text-left text-slate-600 align-middle whitespace-pre-wrap">${noteText}</td>
+            </tr>
+          `;
+        }).join('');
+
+        return `
+          <details ${isLatest ? 'open' : ''} class="bg-white rounded-xl border ${isLatest ? 'border-sky-300' : 'border-sky-200'} shadow-sm overflow-hidden">
+            <summary class="cursor-pointer list-none px-5 py-3.5 bg-sky-50/70 hover:bg-sky-100/70 flex flex-wrap items-center justify-between gap-2 transition">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-lg text-xs font-bold ${isLatest ? 'bg-sky-500 text-white' : 'bg-sky-100 text-sky-900'}">
+                  Bản #${versionNum}${isLatest ? ' • Mới nhất' : ''}
+                </span>
+                <span class="text-sm font-bold text-sky-950">${escapeHtml(getSubmissionDisplayName(sub))}</span>
+                ${sub.submittedByEmail ? `<span class="text-xs font-mono text-sky-700">(${escapeHtml(sub.submittedByEmail)})</span>` : ''}
+                <span class="text-xs text-slate-600">
+                  • Lúc: <strong class="text-sky-900">${displayTime}</strong>
+                </span>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap">
+                ${isComplete ? `
+                  <button type="button" onclick="event.preventDefault(); event.stopPropagation(); downloadSubmittedTranslationExcel('${escapeAttr(sub.id)}')" class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-sky-300 bg-white hover:bg-sky-50 text-sky-900 transition">
+                    Tải Excel
+                  </button>
+                ` : ''}
+                <span class="px-2.5 py-0.5 text-xs font-bold rounded-full ${isComplete ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}">
+                  ${compCnt}/${totalCnt} mục
+                </span>
+              </div>
+            </summary>
+            <div class="overflow-x-auto border-t border-sky-100">
+              <table class="w-full border-collapse text-sm">
+                <thead>
+                  <tr class="bg-sky-50/50 text-sky-900 border-b border-sky-200 text-xs uppercase tracking-wider">
+                    <th class="py-2.5 px-3 text-center w-14">STT</th>
+                    <th class="py-2.5 px-3 text-left">TIẾNG ANH</th>
+                    <th class="py-2.5 px-3 text-left">TIẾNG VIỆT</th>
+                    <th class="py-2.5 px-3 text-left">GHI CHÚ</th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+            </div>
+          </details>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function matchesSubmissionFilter(sub, filterKey) {
+  if (!filterKey || filterKey === 'ALL') return true;
+  const keyLower = String(filterKey).trim().toLowerCase();
+  const subKey = String(sub.translatorKey || '').trim();
+  const subUid = String(sub.submittedByUid || '').trim();
+  const subEmail = String(sub.submittedByEmail || '').trim().toLowerCase();
+  const subBy = String(sub.submittedBy || '').trim().toLowerCase();
+
+  if (subKey === filterKey || subUid === filterKey || subEmail === keyLower || subBy === keyLower) {
+    return true;
+  }
+
+  const matchedAcc = state.accounts.find(a =>
+    a.id === filterKey ||
+    a.authUid === filterKey ||
+    String(a.email || '').trim().toLowerCase() === keyLower
+  );
+  if (matchedAcc) {
+    const accEmail = String(matchedAcc.email || '').trim().toLowerCase();
+    return (
+      (matchedAcc.id && subKey === matchedAcc.id) ||
+      (matchedAcc.authUid && (subUid === matchedAcc.authUid || subKey === matchedAcc.authUid)) ||
+      (accEmail && subEmail === accEmail)
+    );
+  }
+  return false;
+}
+
+function renderSubmittedModalContent() {
+  const titleEl = document.getElementById('submitted-preview-modal-title');
+  const bodyEl = document.getElementById('submitted-preview-modal-body');
+  if (!bodyEl) return;
+
+  if (titleEl) titleEl.textContent = 'Lịch sử các bản dịch xuôi đã gửi';
+  const filtered = currentSubmittedModalFilterKey === 'ALL'
+    ? state.forwardSubmissions
+    : state.forwardSubmissions.filter(s => matchesSubmissionFilter(s, currentSubmittedModalFilterKey));
+
+  const uniqueTranslators = [];
+  const seen = new Set();
+  state.forwardSubmissions.forEach(s => {
+    const key = s.translatorKey || String(s.submittedByEmail || '').toLowerCase() || s.submittedBy || 'unknown';
+    if (!seen.has(key)) {
+      seen.add(key);
+      uniqueTranslators.push({ key, label: getSubmissionDisplayName(s) });
+    }
+  });
+
+  const filterHtml = uniqueTranslators.length > 1 ? `
+    <div class="flex flex-wrap items-center gap-2 mb-4">
+      <button type="button" onclick="switchSubmittedModalFilter('ALL')" class="px-3 py-1.5 text-xs font-semibold rounded-xl border transition ${
+        currentSubmittedModalFilterKey === 'ALL'
+          ? 'bg-sky-500 text-white border-sky-600'
+          : 'bg-white text-sky-900 border-sky-200 hover:bg-sky-50'
+      }">
+        Tất cả (${state.forwardSubmissions.length})
+      </button>
+      ${uniqueTranslators.map(t => {
+        const active = currentSubmittedModalFilterKey === t.key;
+        const cnt = state.forwardSubmissions.filter(s => matchesSubmissionFilter(s, t.key)).length;
+        return `
+          <button type="button" onclick="switchSubmittedModalFilter('${escapeAttr(t.key)}')" class="px-3 py-1.5 text-xs font-semibold rounded-xl border transition ${
+            active
+              ? 'bg-sky-500 text-white border-sky-600'
+              : 'bg-white text-sky-900 border-sky-200 hover:bg-sky-50'
+          }">
+            ${escapeHtml(t.label)} (${cnt})
+          </button>
+        `;
+      }).join('')}
+    </div>
+  ` : '';
+
+  bodyEl.innerHTML = filterHtml + buildSubmittedListHTML(filtered);
+}
+
+function openSubmittedModal(filterKey = 'ALL') {
+  currentSubmittedModalFilterKey = filterKey || 'ALL';
+  renderSubmittedModalContent();
+  openModal('submitted-preview-modal');
+}
+
+function switchSubmittedModalFilter(filterKey) {
+  currentSubmittedModalFilterKey = filterKey || 'ALL';
+  renderSubmittedModalContent();
+}
+
+function openModal(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.classList.remove('hidden');
+  el.classList.add('flex');
+}
+
+function closeModal(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.classList.add('hidden');
+  el.classList.remove('flex');
+}
+
+function openConfirmDialog(title, message, onConfirm) {
+  const titleEl = document.getElementById('confirm-title');
+  const msgEl = document.getElementById('confirm-message');
+  const okBtn = document.getElementById('confirm-ok-btn');
+  if (!titleEl || !msgEl || !okBtn) return;
+  titleEl.textContent = title;
+  msgEl.textContent = message;
+  okBtn.onclick = async () => {
+    closeModal('confirm-modal');
+    if (typeof onConfirm === 'function') await onConfirm();
+  };
+  openModal('confirm-modal');
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+function escapeAttr(str) {
+  return String(str || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+}
+
+function showToast(message, type = 'info') {
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+  const colors = {
+    success: 'bg-emerald-600 text-white',
+    error: 'bg-rose-600 text-white',
+    info: 'bg-sky-700 text-white'
+  };
+  const toast = document.createElement('div');
+  toast.className = `pointer-events-auto px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium transition-all duration-300 ${colors[type] || colors.info}`;
+  toast.textContent = message;
+  container.appendChild(toast);
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    setTimeout(() => toast.remove(), 300);
+  }, 4500);
+}
+
+// ============================================================================
+// 5. ĐIỀU HƯỚNG TAB, QUẢN LÝ TÀI KHOẢN, MỤC GỐC & SAO LƯU
 // ============================================================================
 function setActiveTab(tab) {
   if (!COORDINATOR_TABS.includes(tab)) return;
@@ -56,9 +1003,6 @@ function setSubmissionsTranslatorFilter(key) {
   renderCoordinatorPage();
 }
 
-// ============================================================================
-// 2. QUẢN LÝ TÀI KHOẢN & MỤC GỐC
-// ============================================================================
 function openAccountModal(accId = null) {
   const title = document.getElementById('account-modal-title');
   const emailInput = document.getElementById('acc-email');
@@ -97,7 +1041,6 @@ async function saveAccountForm(e) {
   e.preventDefault();
   const existingId = document.getElementById('acc-id').value;
   const email = document.getElementById('acc-email').value.trim().toLowerCase();
-  // Khóa cứng: chỉ 2 email điều phối viên mặc định mới có vai trò coordinator
   const roleVal = isAllowedCoordinatorEmail(email) ? 'coordinator' : 'forward';
   const nameVal = document.getElementById('acc-name').value.trim();
 
@@ -212,9 +1155,6 @@ function saveSourceItems() {
   );
 }
 
-// ============================================================================
-// 3. SAO LƯU, NHẬP GỘP & XUẤT BẢNG ĐỐI CHIẾU
-// ============================================================================
 function openExportModal() {
   openModal('export-modal');
 }
@@ -298,7 +1238,6 @@ function handleImportJSON(event) {
 }
 
 function exportCSV() {
-  // Lấy bản gửi mới nhất của từng người dịch xuôi để đối chiếu theo cột
   const latestByTranslator = [];
   const seen = new Set();
   state.forwardSubmissions.forEach(sub => {
@@ -318,7 +1257,7 @@ function exportCSV() {
   const esc = (v) => `"${String(v || '').replace(/"/g, '""')}"`;
   const rows = getOrderedItemIds().map((id, idx) => {
     const item = state.items[id];
-    const row = [idx + 1, item.groupLabel, stripLeadingNumber(item.source)];
+    const row = [idx + 1, item.groupLabel, toSentenceCase(stripLeadingNumber(item.source))];
     latestByTranslator.forEach(sub => {
       const snap = (sub.snapshot && sub.snapshot[id]) || { text: '', note: '' };
       row.push(stripLeadingNumber(snap.text || ''), snap.note || '');
@@ -340,7 +1279,7 @@ function exportCSV() {
 }
 
 // ============================================================================
-// 4. RENDER CÁC TAB CỦA ĐIỀU PHỐI VIÊN
+// 6. RENDER CÁC TAB CỦA ĐIỀU PHỐI VIÊN
 // ============================================================================
 function renderOverview() {
   const forwardAccounts = state.accounts.filter(a => !isAllowedCoordinatorEmail(a.email));
@@ -582,7 +1521,18 @@ function renderCoordinatorPage() {
   else if (state.activeTab === 'accounts') main.innerHTML = renderAccounts();
 }
 
-registerCommonWindowHandlers({
+// ============================================================================
+// 7. ĐĂNG KÝ SỰ KIỆN WINDOW & KHỞI CHẠY
+// ============================================================================
+Object.assign(window, {
+  handleGoogleLogin,
+  handleLogout,
+  openModal,
+  closeModal,
+  openOriginalPreviewModal,
+  openSubmittedModal,
+  switchSubmittedModalFilter,
+  downloadSubmittedTranslationExcel,
   setActiveTab,
   setSubmissionsTranslatorFilter,
   openAccountModal,
@@ -597,4 +1547,8 @@ registerCommonWindowHandlers({
   exportCSV
 });
 
-bootPage('coordinator', renderCoordinatorPage);
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initCoordinatorAuth);
+} else {
+  initCoordinatorAuth();
+}
