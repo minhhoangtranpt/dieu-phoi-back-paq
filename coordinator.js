@@ -17,7 +17,6 @@ import {
   getFirestore,
   doc,
   setDoc,
-  deleteDoc,
   onSnapshot,
   collection,
   getDocs
@@ -44,7 +43,7 @@ const firebaseConfig =
 
 const ROLE_LABELS = {
   coordinator: 'Điều phối viên',
-  forward: 'Dịch giả xuôi'
+  forward: 'Người dịch xuôi'
 };
 
 // Danh sách Email mặc định DUY NHẤT được phép có quyền Điều phối viên
@@ -1017,7 +1016,7 @@ function openAccountModal(accId = null) {
       roleSelect.value = 'coordinator';
       roleSelect.disabled = true;
     } else {
-      roleSelect.innerHTML = '<option value="forward">Dịch giả xuôi</option>';
+      roleSelect.innerHTML = '<option value="forward">Người dịch xuôi</option>';
       roleSelect.value = 'forward';
       roleSelect.disabled = false;
     }
@@ -1029,7 +1028,7 @@ function openAccountModal(accId = null) {
     title.textContent = 'Cấp tài khoản chuyên gia mới';
     document.getElementById('account-form').reset();
     document.getElementById('acc-id').value = '';
-    roleSelect.innerHTML = '<option value="forward">Dịch giả xuôi</option>';
+    roleSelect.innerHTML = '<option value="forward">Người dịch xuôi</option>';
     roleSelect.value = 'forward';
     roleSelect.disabled = false;
     emailInput.readOnly = false;
@@ -1078,32 +1077,11 @@ async function saveAccountForm(e) {
   );
 }
 
-function confirmDeleteAccount(accId) {
-  const acc = state.accounts.find(a => a.id === accId);
-  if (!acc) return;
-  if (isAllowedCoordinatorEmail(acc.email)) {
-    showToast('Không thể xóa tài khoản Điều phối viên mặc định.', 'error');
-    return;
-  }
-  openConfirmDialog(
-    'Xác nhận xóa tài khoản',
-    `Bạn có chắc chắn muốn thu hồi quyền truy cập của "${acc.name}" (${acc.email})?`,
-    async () => {
-      if (isCloudReady()) {
-        await deleteDoc(getAccountDoc(accId));
-      }
-      state.accounts = state.accounts.filter(a => a.id !== accId);
-      renderCoordinatorPage();
-      showToast('Đã xóa tài khoản khỏi hệ thống.', 'info');
-    }
-  );
-}
-
 function copyInviteInfo(accId) {
   const acc = state.accounts.find(a => a.id === accId);
   if (!acc) return;
   const normRole = isAllowedCoordinatorEmail(acc.email) ? 'coordinator' : 'forward';
-  const roleLabel = ROLE_LABELS[normRole] || 'Dịch giả xuôi';
+  const roleLabel = ROLE_LABELS[normRole] || 'Người dịch xuôi';
   const displayName = formatFullNameWithDegree(acc.name, acc.degree) || acc.email;
   const text = `Mời tham gia Chuyển ngữ - Back Pain Attitudes Questionnaire\n- Chuyên gia: ${displayName}\n- Vai trò: ${roleLabel}\n- Email Google được cấp quyền: ${acc.email}\n(Vui lòng mở đường dẫn trang làm việc và bấm "Đăng nhập bằng Google" bằng đúng địa chỉ Email trên)`;
   const ta = document.createElement('textarea');
@@ -1152,20 +1130,20 @@ async function exportCSV() {
   });
 
   if (latestByTranslator.length === 0) {
-    showToast('Chưa có bản dịch đã gửi nào để xuất bảng đối chiếu.', 'error');
+    showToast('Chưa có bản dịch đã gửi nào để xuất bảng tổng hợp.', 'error');
     return;
   }
 
   const metaRows = [
-    ['BẢNG ĐỐI CHIẾU CÁC BẢN DỊCH XUÔI BACK-PAQ-10', ''],
+    ['BẢNG TỔNG HỢP CÁC BẢN DỊCH XUÔI BACK-PAQ-10', ''],
     ['Ngày xuất', formatSavedTime(new Date().toISOString())],
-    ['Số dịch giả đã gửi', latestByTranslator.length]
+    ['Số người dịch đã gửi', latestByTranslator.length]
   ];
 
   // Đồng bộ tên và định dạng cột giống bảng nhập liệu (bỏ cột Nhom)
   const headerRow = ['STT', 'TIẾNG ANH'];
   latestByTranslator.forEach((sub, i) => {
-    const name = getSubmissionDisplayName(sub) || `Dịch giả ${i + 1}`;
+    const name = getSubmissionDisplayName(sub) || `Người dịch ${i + 1}`;
     headerRow.push(`TIẾNG VIỆT (${name})`, `GHI CHÚ (${name})`);
   });
 
@@ -1183,7 +1161,7 @@ async function exportCSV() {
   });
 
   const dateStamp = new Date().toISOString().slice(0, 10);
-  await exportRowsToExcelFile(`DoiChieu_DichXuoi_BackPAQ10_${dateStamp}`, 'DoiChieuBackPAQ', metaRows, headerRow, dataRows);
+  await exportRowsToExcelFile(`BangTongHop_DichXuoi_BackPAQ10_${dateStamp}`, 'BangTongHopBackPAQ', metaRows, headerRow, dataRows);
 }
 
 // ============================================================================
@@ -1202,7 +1180,7 @@ function renderOverview() {
           <div class="text-2xl font-extrabold text-sky-950 mt-1">${totalItems}</div>
         </div>
         <div class="bg-white rounded-2xl p-4 border border-sky-100 shadow-sm">
-          <div class="text-xs font-bold uppercase tracking-wider text-sky-600">Dịch giả xuôi</div>
+          <div class="text-xs font-bold uppercase tracking-wider text-sky-600">Người dịch xuôi</div>
           <div class="text-2xl font-extrabold text-sky-950 mt-1">${forwardAccounts.length}</div>
         </div>
         <div class="bg-white rounded-2xl p-4 border border-sky-100 shadow-sm">
@@ -1213,7 +1191,7 @@ function renderOverview() {
 
       <div class="bg-white rounded-2xl border border-sky-100 shadow-sm overflow-hidden">
         <div class="px-5 py-3.5 border-b border-sky-100 bg-sky-50/70 flex flex-wrap items-center justify-between gap-2">
-          <h3 class="font-bold text-base text-sky-950">Tiến độ từng Dịch giả xuôi</h3>
+          <h3 class="font-bold text-base text-sky-950">Tiến độ từng Người dịch xuôi</h3>
           <button type="button" onclick="openSubmittedModal('ALL')" class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 transition">
             Xem tất cả bản đã gửi
           </button>
@@ -1221,7 +1199,7 @@ function renderOverview() {
 
         ${forwardAccounts.length === 0 ? `
           <div class="p-8 text-center text-sm text-slate-500">
-            Chưa có tài khoản Dịch giả xuôi nào. Vào mục <strong>Quản lý Tài khoản</strong> để cấp quyền.
+            Chưa có tài khoản Người dịch xuôi nào. Vào mục <strong>Quản lý Tài khoản</strong> để cấp quyền.
           </div>
         ` : `
           <div class="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1331,7 +1309,7 @@ function renderAccounts() {
     <div class="space-y-4">
       <div class="bg-white rounded-2xl p-4 border border-sky-100 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-lg font-bold text-sky-950">Quản lý Tài khoản (${state.accounts.length})</h2>
-        <button onclick="openAccountModal()" class="px-4 py-2 text-sm font-semibold rounded-xl bg-sky-500 hover:bg-sky-600 text-white shadow-sm transition">
+        <button type="button" onclick="openAccountModal()" class="px-4 py-2 text-sm font-semibold rounded-xl bg-sky-500 hover:bg-sky-600 text-white shadow-sm transition">
           + Cấp tài khoản mới
         </button>
       </div>
@@ -1368,17 +1346,12 @@ function renderAccounts() {
                     </td>
                     <td class="px-4 py-3 font-mono text-slate-700 text-xs">${escapeHtml(acc.email)}</td>
                     <td class="px-4 py-3 text-right whitespace-nowrap space-x-1">
-                      <button onclick="copyInviteInfo('${escapeAttr(acc.id)}')" class="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-semibold transition">
+                      <button type="button" onclick="copyInviteInfo('${escapeAttr(acc.id)}')" class="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-semibold transition">
                         Sao chép
                       </button>
-                      <button onclick="openAccountModal('${escapeAttr(acc.id)}')" class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition">
+                      <button type="button" onclick="openAccountModal('${escapeAttr(acc.id)}')" class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition">
                         Sửa
                       </button>
-                      ${!isAllowedCoordinatorEmail(acc.email) ? `
-                        <button onclick="confirmDeleteAccount('${escapeAttr(acc.id)}')" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition">
-                          Xóa
-                        </button>
-                      ` : ''}
                     </td>
                   </tr>
                 `;
@@ -1386,255 +1359,6 @@ function renderAccounts() {
             </tbody>
           </table>
         </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderSurveyTab() {
-  const sections = getSortedSurveySections();
-  const backpaqSec = getBackPaqSurveySection();
-  const otherSecs = getOtherSurveySections();
-  const reviews = state.surveyReviews;
-
-  const bpStats = computeScoreStats(reviews.map(r => r.backpaq && r.backpaq.score));
-  const otherAllScores = reviews.flatMap(r =>
-    otherSecs.map(s => r.otherSections && r.otherSections[s.id] && r.otherSections[s.id].score)
-  );
-  const otherStats = computeScoreStats(otherAllScores);
-  const overallStats = computeScoreStats(reviews.map(r => r.overallSurvey && r.overallSurvey.score));
-
-  const subView = state.surveySubView || 'all';
-
-  return `
-    <div class="space-y-5">
-      <!-- Header PHIẾU KHẢO SÁT -->
-      <div class="bg-white rounded-2xl p-5 border border-sky-100 shadow-sm flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <span class="inline-block px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider rounded-full bg-sky-100 text-sky-800">
-            Cấu trúc phiếu lớn & Thẩm định chuyên gia
-          </span>
-          <h2 class="text-xl font-extrabold text-sky-950 mt-1">${escapeHtml(state.surveyTitle)}</h2>
-          <p class="text-xs text-slate-500 mt-0.5">
-            Bộ câu hỏi Back-PAQ là 1 phần bên trong phiếu lớn. Chuyên gia đánh giá tách biệt <strong>riêng bộ Back-PAQ</strong> và <strong>riêng các phần còn lại</strong> của phiếu.
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <button type="button" onclick="openSurveyPreviewModal()" class="px-3.5 py-2 text-xs font-semibold rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 transition">
-            Xem tổng thể phiếu
-          </button>
-          <button type="button" onclick="openSurveySectionModal()" class="px-3.5 py-2 text-xs font-semibold rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 transition">
-            + Thêm phần khác
-          </button>
-          <button type="button" onclick="openSurveyReviewModal()" class="px-4 py-2 text-xs font-bold rounded-xl bg-sky-500 hover:bg-sky-600 text-white shadow-sm transition">
-            + Ghi nhận đánh giá chuyên gia
-          </button>
-          <button type="button" onclick="exportSurveyReviewsExcel()" class="px-3.5 py-2 text-xs font-semibold rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 transition">
-            Xuất Excel đánh giá
-          </button>
-        </div>
-      </div>
-
-      <!-- 3 Thẻ chỉ số tách biệt: Riêng Back-PAQ | Riêng các phần còn lại | Tổng thể PHIẾU KHẢO SÁT -->
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-        <div class="bg-white rounded-2xl p-4 border-2 border-sky-200 shadow-sm space-y-1.5">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold uppercase tracking-wider text-sky-700">1. Riêng Bộ Back-PAQ</span>
-            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800">${reviews.length} chuyên gia</span>
-          </div>
-          <div class="flex items-baseline gap-2">
-            <span class="text-2xl font-extrabold text-sky-950">${bpStats.avg ? `${bpStats.avg}/4` : '—'}</span>
-            <span class="text-xs font-semibold text-emerald-700">${bpStats.cvi !== null ? `Đồng thuận (≥3): ${bpStats.cvi}%` : 'Chưa có đánh giá'}</span>
-          </div>
-        </div>
-
-        <div class="bg-white rounded-2xl p-4 border-2 border-indigo-200 shadow-sm space-y-1.5">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold uppercase tracking-wider text-indigo-700">2. Riêng Các phần còn lại</span>
-            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">${otherSecs.length} phần</span>
-          </div>
-          <div class="flex items-baseline gap-2">
-            <span class="text-2xl font-extrabold text-indigo-950">${otherStats.avg ? `${otherStats.avg}/4` : '—'}</span>
-            <span class="text-xs font-semibold text-emerald-700">${otherStats.cvi !== null ? `Đồng thuận (≥3): ${otherStats.cvi}%` : 'Chưa có đánh giá'}</span>
-          </div>
-        </div>
-
-        <div class="bg-white rounded-2xl p-4 border-2 border-emerald-200 shadow-sm space-y-1.5">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold uppercase tracking-wider text-emerald-700">3. Tổng thể PHIẾU KHẢO SÁT</span>
-            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">${sections.length} phần</span>
-          </div>
-          <div class="flex items-baseline gap-2">
-            <span class="text-2xl font-extrabold text-emerald-950">${overallStats.avg ? `${overallStats.avg}/4` : '—'}</span>
-            <span class="text-xs font-semibold text-emerald-700">${overallStats.cvi !== null ? `Đồng thuận (≥3): ${overallStats.cvi}%` : 'Chưa có đánh giá'}</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Bộ lọc chế độ xem nhanh -->
-      <div class="flex flex-wrap items-center gap-2">
-        <button type="button" onclick="setSurveySubView('all')" class="px-3.5 py-1.5 text-xs font-semibold rounded-xl border transition ${subView === 'all' ? 'bg-sky-500 text-white border-sky-600' : 'bg-white text-sky-900 border-sky-200 hover:bg-sky-50'}">
-          Tất cả các phần (${sections.length})
-        </button>
-        <button type="button" onclick="setSurveySubView('backpaq')" class="px-3.5 py-1.5 text-xs font-semibold rounded-xl border transition ${subView === 'backpaq' ? 'bg-sky-500 text-white border-sky-600' : 'bg-white text-sky-900 border-sky-200 hover:bg-sky-50'}">
-          Chỉ xem đánh giá riêng Back-PAQ
-        </button>
-        <button type="button" onclick="setSurveySubView('other')" class="px-3.5 py-1.5 text-xs font-semibold rounded-xl border transition ${subView === 'other' ? 'bg-indigo-600 text-white border-indigo-700' : 'bg-white text-indigo-900 border-indigo-200 hover:bg-indigo-50'}">
-          Chỉ xem các phần còn lại (${otherSecs.length})
-        </button>
-      </div>
-
-      <!-- Khối A: Cấu trúc các phần trong PHIẾU KHẢO SÁT -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        ${subView !== 'other' ? `
-          <div class="bg-white rounded-2xl border border-sky-200 shadow-sm overflow-hidden flex flex-col">
-            <div class="px-5 py-3.5 bg-sky-50/80 border-b border-sky-200 flex items-center justify-between gap-2">
-              <div>
-                <span class="text-[11px] font-bold uppercase tracking-wider text-sky-700">Phần đánh giá riêng #1</span>
-                <h3 class="font-bold text-sm text-sky-950">Bộ câu hỏi Back-PAQ trong PHIẾU KHẢO SÁT</h3>
-              </div>
-              <button type="button" onclick="openSurveySectionModal('${escapeAttr(backpaqSec.id)}')" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-white border border-sky-200 hover:bg-sky-100 text-sky-900 transition">
-                Sửa vị trí
-              </button>
-            </div>
-            <div class="p-5 space-y-3 flex-1">
-              <div class="p-3.5 rounded-xl bg-sky-50/50 border border-sky-100 space-y-1">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="font-bold text-sm text-sky-950">${escapeHtml(backpaqSec.title)}</span>
-                  <span class="text-xs font-semibold text-sky-700">Thứ tự #${backpaqSec.order}</span>
-                </div>
-                <p class="text-xs text-slate-600 leading-relaxed">${escapeHtml(backpaqSec.description || '')}</p>
-              </div>
-              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span class="text-slate-600">Bao gồm <strong>${getOrderedItemIds().length} mục</strong> (Tiêu đề, hướng dẫn, thang đo 5 mức & 10 câu hỏi).</span>
-                <button type="button" onclick="openOriginalPreviewModal()" class="text-sky-700 font-semibold hover:underline">
-                  Xem chi tiết Back-PAQ →
-                </button>
-              </div>
-            </div>
-          </div>
-        ` : ''}
-
-        ${subView !== 'backpaq' ? `
-          <div class="bg-white rounded-2xl border border-indigo-200 shadow-sm overflow-hidden flex flex-col ${subView === 'other' ? 'lg:col-span-2' : ''}">
-            <div class="px-5 py-3.5 bg-indigo-50/70 border-b border-indigo-200 flex items-center justify-between gap-2">
-              <div>
-                <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-700">Phần đánh giá riêng #2</span>
-                <h3 class="font-bold text-sm text-indigo-950">Các phần còn lại của PHIẾU KHẢO SÁT (${otherSecs.length})</h3>
-              </div>
-              <button type="button" onclick="openSurveySectionModal()" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition">
-                + Thêm phần
-              </button>
-            </div>
-            <div class="p-4 space-y-2.5 flex-1">
-              ${otherSecs.length === 0 ? `
-                <div class="p-4 text-center text-xs text-slate-500">Chưa có phần nào khác ngoài bộ Back-PAQ.</div>
-              ` : otherSecs.map(sec => {
-                const secStats = computeScoreStats(reviews.map(r => r.otherSections && r.otherSections[sec.id] && r.otherSections[sec.id].score));
-                return `
-                  <div class="p-3.5 rounded-xl border border-indigo-100 bg-indigo-50/20 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-                    <div class="space-y-1">
-                      <div class="flex flex-wrap items-center gap-2">
-                        <span class="px-2 py-0.5 text-[11px] font-bold rounded bg-indigo-100 text-indigo-900">#${sec.order}</span>
-                        <span class="font-bold text-sm text-sky-950">${escapeHtml(sec.title)}</span>
-                        ${secStats.avg ? `<span class="px-2 py-0.5 text-[11px] font-bold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">TB: ${secStats.avg}/4 (${secStats.cvi}%)</span>` : ''}
-                      </div>
-                      ${sec.description ? `<p class="text-xs text-slate-600 leading-relaxed">${escapeHtml(sec.description)}</p>` : ''}
-                    </div>
-                    <div class="flex items-center gap-1 shrink-0">
-                      <button type="button" onclick="openSurveySectionModal('${escapeAttr(sec.id)}')" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 transition">Sửa</button>
-                      <button type="button" onclick="confirmDeleteSurveySection('${escapeAttr(sec.id)}')" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 transition">Xóa</button>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </div>
-        ` : ''}
-      </div>
-
-      <!-- Khối B: Danh sách đánh giá chi tiết của từng Chuyên gia -->
-      <div class="bg-white rounded-2xl border border-sky-100 shadow-sm overflow-hidden">
-        <div class="px-5 py-3.5 border-b border-sky-100 bg-sky-50/70 flex flex-wrap items-center justify-between gap-2">
-          <h3 class="font-bold text-base text-sky-950">Kết quả đánh giá của Chuyên gia (${reviews.length})</h3>
-          <button type="button" onclick="openSurveyReviewModal()" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-600 text-white transition">
-            + Nhập đánh giá mới
-          </button>
-        </div>
-
-        ${reviews.length === 0 ? `
-          <div class="p-8 text-center text-sm text-slate-500">
-            Chưa có phiếu đánh giá chuyên gia nào. Bấm <strong>+ Ghi nhận đánh giá chuyên gia</strong> để bắt đầu nhập đánh giá riêng cho Bộ Back-PAQ và các phần còn lại của PHIẾU KHẢO SÁT.
-          </div>
-        ` : `
-          <div class="p-4 space-y-3.5">
-            ${reviews.map(rev => {
-              const bpScore = rev.backpaq && rev.backpaq.score;
-              const ovScore = rev.overallSurvey && rev.overallSurvey.score;
-              return `
-                <div class="p-4 rounded-xl border border-sky-200 bg-sky-50/20 space-y-3">
-                  <div class="flex flex-wrap items-start justify-between gap-2 border-b border-sky-100 pb-2.5">
-                    <div>
-                      <div class="font-bold text-sm text-sky-950">${escapeHtml(rev.expertName)}</div>
-                      <div class="text-xs text-slate-500">
-                        ${[rev.expertEmail, rev.expertOrg].filter(Boolean).map(escapeHtml).join(' • ') || 'Chuyên gia thẩm định'}
-                        ${rev.updatedAt ? ` • Cập nhật: ${formatSavedTime(rev.updatedAt)}` : ''}
-                      </div>
-                    </div>
-                    <div class="flex items-center gap-1.5">
-                      <button type="button" onclick="openSurveyReviewModal('${escapeAttr(rev.id)}')" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 transition">Sửa</button>
-                      <button type="button" onclick="confirmDeleteSurveyReview('${escapeAttr(rev.id)}')" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 transition">Xóa</button>
-                    </div>
-                  </div>
-
-                  <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                    ${subView !== 'other' ? `
-                      <div class="p-3 rounded-xl bg-sky-50/70 border border-sky-200 space-y-1.5">
-                        <div class="flex items-center justify-between gap-2">
-                          <span class="text-xs font-bold text-sky-900">Đánh giá riêng: Bộ Back-PAQ</span>
-                          <span class="px-2 py-0.5 text-xs font-bold rounded-full ${bpScore >= 3 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
-                            ${REVIEW_SCORE_LABELS[bpScore] || '—'}
-                          </span>
-                        </div>
-                        <p class="text-xs text-slate-700 whitespace-pre-wrap">${escapeHtml((rev.backpaq && rev.backpaq.comment) || 'Không có ghi chú thêm.')}</p>
-                      </div>
-                    ` : ''}
-
-                    ${subView !== 'backpaq' ? `
-                      <div class="p-3 rounded-xl bg-indigo-50/50 border border-indigo-200 space-y-2 ${subView === 'other' ? 'lg:col-span-2' : ''}">
-                        <div class="text-xs font-bold text-indigo-900">Đánh giá riêng: Các phần còn lại của PHIẾU KHẢO SÁT</div>
-                        <div class="space-y-1.5">
-                          ${otherSecs.map(sec => {
-                            const ev = (rev.otherSections && rev.otherSections[sec.id]) || {};
-                            return `
-                              <div class="text-xs bg-white/90 px-2.5 py-1.5 rounded-lg border border-indigo-100">
-                                <div class="flex flex-wrap items-center justify-between gap-1">
-                                  <span class="font-semibold text-slate-800">${escapeHtml(sec.title)}</span>
-                                  <span class="font-bold ${ev.score >= 3 ? 'text-emerald-700' : 'text-amber-700'}">${REVIEW_SCORE_LABELS[ev.score] || 'Chưa chấm'}</span>
-                                </div>
-                                ${ev.comment ? `<div class="text-slate-600 mt-0.5">${escapeHtml(ev.comment)}</div>` : ''}
-                              </div>
-                            `;
-                          }).join('')}
-                        </div>
-                      </div>
-                    ` : ''}
-                  </div>
-
-                  <div class="p-3 rounded-xl bg-emerald-50/50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div>
-                      <span class="font-bold text-emerald-950">Tổng thể PHIẾU KHẢO SÁT:</span>
-                      <span class="text-slate-700 ml-1">${escapeHtml((rev.overallSurvey && rev.overallSurvey.comment) || 'Không có nhận xét chung.')}</span>
-                    </div>
-                    <span class="px-2.5 py-0.5 font-bold rounded-full ${ovScore >= 3 ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-white'}">
-                      ${REVIEW_SCORE_LABELS[ovScore] || '—'}
-                    </span>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        `}
       </div>
     </div>
   `;
@@ -1693,7 +1417,6 @@ Object.assign(window, {
   setSubmissionsTranslatorFilter,
   openAccountModal,
   saveAccountForm,
-  confirmDeleteAccount,
   copyInviteInfo,
   openExportModal,
   exportJSON,
