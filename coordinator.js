@@ -998,83 +998,27 @@ function setSubmissionsTranslatorFilter(key) {
   renderCoordinatorPage();
 }
 
-function openAccountModal(accId = null) {
-  const title = document.getElementById('account-modal-title');
-  const emailInput = document.getElementById('acc-email');
-  const roleSelect = document.getElementById('acc-role');
+function openAccountViewModal(accId) {
+  if (!accId) return;
+  const acc = state.accounts.find(a => a.id === accId);
+  if (!acc) return;
 
-  if (accId) {
-    const acc = state.accounts.find(a => a.id === accId);
-    if (!acc) return;
-    const isCoordAcc = isAllowedCoordinatorEmail(acc.email);
-    title.textContent = 'Chỉnh sửa thông tin tài khoản';
-    document.getElementById('acc-id').value = acc.id;
-    emailInput.value = acc.email;
-    emailInput.readOnly = true;
-    if (isCoordAcc) {
-      roleSelect.innerHTML = '<option value="coordinator">Điều phối viên (Mặc định)</option>';
-      roleSelect.value = 'coordinator';
-      roleSelect.disabled = true;
-    } else {
-      roleSelect.innerHTML = '<option value="forward">Người dịch xuôi</option>';
-      roleSelect.value = 'forward';
-      roleSelect.disabled = false;
-    }
-    document.getElementById('acc-name').value = acc.name || '';
-    document.getElementById('acc-degree').value = acc.degree || '';
-    document.getElementById('acc-specialty').value = acc.specialty || '';
-    document.getElementById('acc-org').value = acc.org || '';
-  } else {
-    title.textContent = 'Cấp tài khoản chuyên gia mới';
-    document.getElementById('account-form').reset();
-    document.getElementById('acc-id').value = '';
-    roleSelect.innerHTML = '<option value="forward">Người dịch xuôi</option>';
-    roleSelect.value = 'forward';
-    roleSelect.disabled = false;
-    emailInput.readOnly = false;
-  }
-  openModal('account-modal');
-}
+  const normRole = isAllowedCoordinatorEmail(acc.email) ? 'coordinator' : 'forward';
+  const nameEl = document.getElementById('view-acc-name');
+  const roleEl = document.getElementById('view-acc-role');
+  const degreeEl = document.getElementById('view-acc-degree');
+  const specialtyEl = document.getElementById('view-acc-specialty');
+  const orgEl = document.getElementById('view-acc-org');
+  const emailEl = document.getElementById('view-acc-email');
 
-async function saveAccountForm(e) {
-  e.preventDefault();
-  const existingId = document.getElementById('acc-id').value;
-  const email = document.getElementById('acc-email').value.trim().toLowerCase();
-  const roleVal = isAllowedCoordinatorEmail(email) ? 'coordinator' : 'forward';
-  const nameVal = document.getElementById('acc-name').value.trim();
+  if (nameEl) nameEl.textContent = formatFullNameWithDegree(acc.name, acc.degree) || acc.name || '—';
+  if (roleEl) roleEl.textContent = ROLE_LABELS[normRole] || 'Người dịch xuôi';
+  if (degreeEl) degreeEl.textContent = acc.degree || '—';
+  if (specialtyEl) specialtyEl.textContent = acc.specialty || '—';
+  if (orgEl) orgEl.textContent = acc.org || '—';
+  if (emailEl) emailEl.textContent = acc.email || '—';
 
-  openConfirmDialog(
-    existingId ? 'Xác nhận cập nhật tài khoản' : 'Xác nhận cấp tài khoản mới',
-    existingId
-      ? `Bạn có chắc chắn muốn lưu các thay đổi cho "${nameVal}" (${email})?`
-      : `Bạn có chắc chắn muốn cấp quyền cho "${nameVal}" (${email}) với vai trò ${ROLE_LABELS[roleVal]}?`,
-    async () => {
-      const id = existingId || ('acc_' + Date.now());
-      const accData = {
-        id,
-        email,
-        role: roleVal,
-        name: nameVal,
-        degree: document.getElementById('acc-degree').value.trim(),
-        specialty: document.getElementById('acc-specialty').value.trim(),
-        org: document.getElementById('acc-org').value.trim()
-      };
-
-      if (isCloudReady()) {
-        try {
-          await setDoc(getAccountDoc(id), accData, { merge: true });
-        } catch (err) {
-          console.error('Error saving account:', err);
-          showToast('Lỗi khi lưu thông tin tài khoản lên hệ thống.', 'error');
-          return;
-        }
-      }
-
-      closeModal('account-modal');
-      renderCoordinatorPage();
-      showToast(existingId ? 'Đã cập nhật thông tin tài khoản!' : 'Đã cấp quyền cho tài khoản thành công!', 'success');
-    }
-  );
+  openModal('account-view-modal');
 }
 
 function copyInviteInfo(accId) {
@@ -1199,7 +1143,7 @@ function renderOverview() {
 
         ${forwardAccounts.length === 0 ? `
           <div class="p-8 text-center text-sm text-slate-500">
-            Chưa có tài khoản Người dịch xuôi nào. Vào mục <strong>Quản lý Tài khoản</strong> để cấp quyền.
+            Chưa có tài khoản Người dịch xuôi nào đăng nhập vào hệ thống.
           </div>
         ` : `
           <div class="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1309,9 +1253,6 @@ function renderAccounts() {
     <div class="space-y-4">
       <div class="bg-white rounded-2xl p-4 border border-sky-100 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-lg font-bold text-sky-950">Quản lý Tài khoản (${state.accounts.length})</h2>
-        <button type="button" onclick="openAccountModal()" class="px-4 py-2 text-sm font-semibold rounded-xl bg-sky-500 hover:bg-sky-600 text-white shadow-sm transition">
-          + Cấp tài khoản mới
-        </button>
       </div>
 
       <div class="bg-white rounded-2xl border border-sky-100 shadow-sm overflow-hidden">
@@ -1349,8 +1290,8 @@ function renderAccounts() {
                       <button type="button" onclick="copyInviteInfo('${escapeAttr(acc.id)}')" class="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-semibold transition">
                         Sao chép
                       </button>
-                      <button type="button" onclick="openAccountModal('${escapeAttr(acc.id)}')" class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition">
-                        Sửa
+                      <button type="button" onclick="openAccountViewModal('${escapeAttr(acc.id)}')" class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition">
+                        Xem thông tin
                       </button>
                     </td>
                   </tr>
@@ -1415,8 +1356,7 @@ Object.assign(window, {
   downloadSubmittedTranslationExcel,
   setActiveTab,
   setSubmissionsTranslatorFilter,
-  openAccountModal,
-  saveAccountForm,
+  openAccountViewModal,
   copyInviteInfo,
   openExportModal,
   exportJSON,
