@@ -76,7 +76,10 @@
         <div class="flex flex-wrap items-center gap-2">
           <div class="flex items-center gap-2 bg-sky-50 rounded-xl px-3 py-1.5 border border-sky-200">
             <div id="user-display-name" class="text-xs font-bold text-sky-950 leading-tight">—</div>
-            <button onclick="handleLogout()" class="ml-1 px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition">
+            <button type="button" onclick="openProfileEditModal()" class="ml-1 px-2.5 py-1 text-xs font-semibold rounded-lg bg-white hover:bg-sky-100 text-sky-800 border border-sky-200 transition">
+              Sửa thông tin
+            </button>
+            <button type="button" onclick="handleLogout()" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition">
               Đăng xuất
             </button>
           </div>
@@ -185,6 +188,79 @@
           <button type="button" onclick="closeModal('account-view-modal')" class="px-4 py-2 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-600 text-white transition">Đóng</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal Chỉnh sửa thông tin cá nhân của Điều phối viên -->
+  <div id="profile-edit-modal" class="no-print fixed inset-0 z-50 hidden items-center justify-center bg-sky-950/40 backdrop-blur-sm p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full overflow-hidden border border-sky-200">
+      <div class="bg-sky-100 text-sky-950 border-b border-sky-200 px-5 py-4 flex items-center justify-between">
+        <h3 class="font-bold text-base">Chỉnh sửa thông tin cá nhân</h3>
+        <button type="button" onclick="closeModal('profile-edit-modal')" class="text-sky-700 hover:text-sky-950 p-1 rounded-lg">✕</button>
+      </div>
+      <form id="profile-edit-form" onsubmit="handleProfileEditSubmit(event)" class="p-5 space-y-3.5">
+        <div id="edit-profile-error" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium"></div>
+
+        <div>
+          <label for="edit-profile-name" class="block text-xs font-semibold text-sky-950 mb-1">Họ và tên <span class="text-rose-600">*</span></label>
+          <input
+            id="edit-profile-name"
+            type="text"
+            required
+            autocomplete="name"
+            class="w-full px-3 py-2 text-sm rounded-xl border border-sky-200 focus:ring-2 focus:ring-sky-400 focus:border-sky-400 outline-none bg-white text-sky-950"
+          />
+        </div>
+
+        <div>
+          <label for="edit-profile-degree" class="block text-xs font-semibold text-sky-950 mb-1">Học hàm / Học vị <span class="font-normal text-slate-500">(không bắt buộc)</span></label>
+          <select
+            id="edit-profile-degree"
+            class="w-full px-3 py-2 text-sm rounded-xl border border-sky-200 focus:ring-2 focus:ring-sky-400 focus:border-sky-400 outline-none bg-white text-sky-950"
+          >
+            <option value="">-- Không chọn --</option>
+            <option value="Cử nhân (CN)">Cử nhân (CN)</option>
+            <option value="Thạc sĩ (ThS)">Thạc sĩ (ThS)</option>
+            <option value="Tiến sĩ (TS)">Tiến sĩ (TS)</option>
+            <option value="Phó Giáo sư (PGS.TS)">Phó Giáo sư (PGS.TS)</option>
+            <option value="Giáo sư (GS.TS)">Giáo sư (GS.TS)</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="edit-profile-specialty" class="block text-xs font-semibold text-sky-950 mb-1">Chuyên ngành <span class="font-normal text-slate-500">(không bắt buộc)</span></label>
+          <input
+            id="edit-profile-specialty"
+            type="text"
+            class="w-full px-3 py-2 text-sm rounded-xl border border-sky-200 focus:ring-2 focus:ring-sky-400 focus:border-sky-400 outline-none bg-white text-sky-950"
+          />
+        </div>
+
+        <div>
+          <label for="edit-profile-org" class="block text-xs font-semibold text-sky-950 mb-1">Đơn vị công tác <span class="font-normal text-slate-500">(không bắt buộc)</span></label>
+          <input
+            id="edit-profile-org"
+            type="text"
+            class="w-full px-3 py-2 text-sm rounded-xl border border-sky-200 focus:ring-2 focus:ring-sky-400 focus:border-sky-400 outline-none bg-white text-sky-950"
+          />
+        </div>
+
+        <div>
+          <label for="edit-profile-email" class="block text-xs font-semibold text-sky-950 mb-1">Email đăng nhập</label>
+          <input
+            id="edit-profile-email"
+            type="email"
+            readonly
+            disabled
+            class="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-200 bg-slate-100 text-slate-600 cursor-not-allowed select-all"
+          />
+        </div>
+
+        <div class="pt-3 border-t border-sky-100 flex justify-end gap-2">
+          <button type="button" onclick="closeModal('profile-edit-modal')" class="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700">Hủy</button>
+          <button id="edit-profile-submit-btn" type="submit" class="px-4 py-2 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-600 disabled:opacity-60 text-white transition">Lưu thông tin</button>
+        </div>
+      </form>
     </div>
   </div>
 
