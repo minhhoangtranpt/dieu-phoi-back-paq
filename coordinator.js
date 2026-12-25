@@ -48,18 +48,36 @@ const ALLOWED_COORDINATOR_EMAILS = [
   'nghiencuukhoahoc.ltv@gmail.com'
 ];
 
-const ROLE_LABELS = {
-  coordinator: 'Điều phối viên',
-  forward: 'Người dịch'
-};
-
-const COORDINATOR_TABS = ['overview', 'submissions', 'synthesis', 'accounts'];
+const COORDINATOR_TABS = ['forward', 'back', 'expert', 'accounts'];
 const TAB_META = {
-  overview: { label: 'Tổng quan Dịch xuôi' },
-  submissions: { label: 'Bản dịch đã gửi' },
-  synthesis: { label: 'Bản dịch xuôi tổng hợp' },
+  forward: { label: 'DỊCH XUÔI' },
+  back: { label: 'DỊCH NGƯỢC' },
+  expert: { label: 'ĐÁNH GIÁ CHUYÊN GIA' },
   accounts: { label: 'Quản lý Tài khoản' }
 };
+
+const EXPERT_SCORE_RUBRIC = [
+  {
+    score: 1,
+    level: 'Không phù hợp',
+    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200'
+  },
+  {
+    score: 2,
+    level: 'Ít phù hợp',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200'
+  },
+  {
+    score: 3,
+    level: 'Phù hợp',
+    badgeClass: 'bg-sky-50 text-sky-800 border-sky-200'
+  },
+  {
+    score: 4,
+    level: 'Rất phù hợp',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200'
+  }
+];
 
 const DEFAULT_SOURCE_ITEMS = [
   { id: 'TITLE', group: 'A', groupLabel: 'Tiêu đề & Hướng dẫn', source: 'Back pain attitudes questionnaire - 10 item' },
@@ -98,11 +116,22 @@ let fbUser = null;
 let isCloudConnected = false;
 let activeUnsubscribers = [];
 let currentSubmittedModalFilterKey = 'ALL';
+let currentSubmittedModalCategory = 'forward';
 let submissionsTabFilterKey = 'ALL';
+let backSubmissionsTabFilterKey = 'ALL';
+let expertSubmissionsTabFilterKey = 'ALL';
 let sheetJsPromise = null;
 let synthesisAutoSaveTimer = null;
 let isSynthesisAutoSaving = false;
 let hasQueuedSynthesisAutoSave = false;
+
+function readInitialSidebarCollapsed() {
+  try {
+    return localStorage.getItem('backpaq_coord_sidebar_collapsed') === '1';
+  } catch (_) {
+    return false;
+  }
+}
 
 function createEmptyItemsMap() {
   const map = {};
@@ -120,12 +149,20 @@ function createEmptyItemsMap() {
 
 const state = {
   currentUser: null,
-  activeTab: 'overview',
+  activeTab: 'forward',
+  forwardSubTab: 'overview',
+  backSubTab: 'overview',
+  expertSubTab: 'overview',
+  sidebarCollapsed: readInitialSidebarCollapsed(),
   synthesisFilter: 'ALL',
   accounts: [],
   items: createEmptyItemsMap(),
   forwardDraftsByUser: {},
+  backDraftsByUser: {},
+  expertDraftsByUser: {},
   forwardSubmissions: [],
+  backSubmissions: [],
+  expertSubmissions: [],
   synthesisDoc: null,
   synthesisLocalDrafts: {}
 };
@@ -148,6 +185,12 @@ function getItemDoc(itemId) {
 }
 function getForwardDraftsCol() {
   return collection(db, 'artifacts', appId, 'public', 'data', 'beaton_forward_drafts');
+}
+function getBackDraftsCol() {
+  return collection(db, 'artifacts', appId, 'public', 'data', 'beaton_back_drafts');
+}
+function getExpertDraftsCol() {
+  return collection(db, 'artifacts', appId, 'public', 'data', 'beaton_expert_drafts');
 }
 function getSubmissionHistoryCol() {
   return collection(db, 'artifacts', appId, 'public', 'data', 'beaton_submission_history');
@@ -226,6 +269,7 @@ function getSubmissionDisplayName(sub) {
     const emailLower = String(sub.submittedByEmail || '').trim().toLowerCase();
     const matchedAcc = state.accounts.find(a =>
       (sub.translatorKey && a.id === sub.translatorKey) ||
+      (sub.expertKey && a.id === sub.expertKey) ||
       (emailLower && String(a.email || '').trim().toLowerCase() === emailLower)
     );
     if (matchedAcc && matchedAcc.degree) {
@@ -233,6 +277,10 @@ function getSubmissionDisplayName(sub) {
     }
   }
   return formatFullNameWithDegree(baseName, degree) || sub.submittedByEmail || 'Người dịch';
+}
+
+function getRubricItem(score) {
+  return EXPERT_SCORE_RUBRIC.find(r => r.score === Number(score)) || null;
 }
 
 function getTimestampMs(val) {
@@ -332,7 +380,33 @@ function showWorkspace() {
   const workEl = document.getElementById('workspace-wrapper');
   if (workEl) workEl.classList.remove('hidden');
   updateHeaderUserBar();
+  applySidebarCollapseUI();
   renderCoordinatorPage();
+}
+
+function applySidebarCollapseUI() {
+  const sidebar = document.getElementById('coordinator-sidebar');
+  const toggleBtn = document.getElementById('sidebar-toggle-btn');
+  if (sidebar) {
+    sidebar.classList.toggle('hidden', Boolean(state.sidebarCollapsed));
+  }
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-expanded', state.sidebarCollapsed ? 'false' : 'true');
+    toggleBtn.title = state.sidebarCollapsed ? 'Mở rộng menu điều hướng' : 'Thu gọn menu điều hướng';
+    toggleBtn.className = `w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 transition ${
+      state.sidebarCollapsed
+        ? 'border-sky-500 bg-sky-500 text-white hover:bg-sky-600'
+        : 'border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900'
+    }`;
+  }
+}
+
+function toggleSidebar() {
+  state.sidebarCollapsed = !state.sidebarCollapsed;
+  try {
+    localStorage.setItem('backpaq_coord_sidebar_collapsed', state.sidebarCollapsed ? '1' : '0');
+  } catch (_) {}
+  applySidebarCollapseUI();
 }
 
 function updateHeaderUserBar() {
@@ -475,6 +549,7 @@ async function resolveCoordinatorUserProfile(user) {
   let matched = allAccounts.find(
     a => a.id === user.uid || a.authUid === user.uid || (a.email && a.email.trim().toLowerCase() === emailLower)
   );
+  const nowIso = new Date().toISOString();
 
   if (!matched) {
     matched = {
@@ -486,24 +561,28 @@ async function resolveCoordinatorUserProfile(user) {
       degree: '',
       specialty: '',
       org: '',
-      profileCompleted: true
+      profileCompleted: true,
+      lastAccessAt: nowIso
     };
     await setDoc(getAccountDoc(user.uid), matched, { merge: true });
     allAccounts.push(matched);
-  } else if (matched.role !== 'coordinator' || matched.authUid !== user.uid) {
+  } else {
     matched.role = 'coordinator';
     matched.authUid = user.uid;
     matched.profileCompleted = true;
+    matched.lastAccessAt = nowIso;
     await setDoc(getAccountDoc(matched.id), {
       role: 'coordinator',
       authUid: user.uid,
-      profileCompleted: true
+      profileCompleted: true,
+      lastAccessAt: nowIso
     }, { merge: true });
   }
 
   state.accounts = sortAccountsList(allAccounts);
   state.currentUser = matched;
-  state.activeTab = 'overview';
+  state.activeTab = 'forward';
+  state.forwardSubTab = 'overview';
 
   startRealtimeListeners();
   showWorkspace();
@@ -557,8 +636,8 @@ function startRealtimeListeners() {
     (err) => console.error('Items snapshot error:', err)
   );
 
-  // 3. Lắng nghe toàn bộ bản nháp dịch xuôi
-  const unsubDrafts = onSnapshot(
+  // 3. Lắng nghe bản nháp dịch xuôi
+  const unsubForwardDrafts = onSnapshot(
     getForwardDraftsCol(),
     (snap) => {
       const map = {};
@@ -571,20 +650,63 @@ function startRealtimeListeners() {
     (err) => console.error('Forward drafts snapshot error:', err)
   );
 
-  // 4. Lắng nghe toàn bộ lịch sử các bản dịch xuôi đã gửi
+  // 4. Lắng nghe bản nháp dịch ngược
+  const unsubBackDrafts = onSnapshot(
+    getBackDraftsCol(),
+    (snap) => {
+      const map = {};
+      snap.forEach(d => {
+        map[d.id] = { id: d.id, ...d.data() };
+      });
+      state.backDraftsByUser = map;
+      if (state.currentUser) smartRefreshCoordinatorUI();
+    },
+    (err) => console.error('Back drafts snapshot error:', err)
+  );
+
+  // 5. Lắng nghe bản nháp đánh giá Hội đồng chuyên gia
+  const unsubExpertDrafts = onSnapshot(
+    getExpertDraftsCol(),
+    (snap) => {
+      const map = {};
+      snap.forEach(d => {
+        map[d.id] = { id: d.id, ...d.data() };
+      });
+      state.expertDraftsByUser = map;
+      if (state.currentUser) smartRefreshCoordinatorUI();
+    },
+    (err) => console.error('Expert drafts snapshot error:', err)
+  );
+
+  // 6. Lắng nghe toàn bộ lịch sử đã gửi (phân tách Dịch xuôi, Dịch ngược, Đánh giá chuyên gia)
   const unsubHistory = onSnapshot(
     getSubmissionHistoryCol(),
     (snap) => {
-      const list = [];
+      const forwardList = [];
+      const backList = [];
+      const expertList = [];
+
       snap.forEach(d => {
         const rec = { id: d.id, ...d.data() };
         const rk = String(rec.roleKey || '').trim().toLowerCase();
-        if (!rk || rk === 'forward' || rk === 't1' || rk === 't2') {
-          list.push(rec);
+        if (rk === 'back') {
+          backList.push(rec);
+        } else if (rk === 'expert_forward') {
+          expertList.push(rec);
+        } else if (!rk || rk === 'forward' || rk === 't1' || rk === 't2') {
+          forwardList.push(rec);
         }
       });
-      list.sort((a, b) => getTimestampMs(b.serverTimestamp || b.submittedAt) - getTimestampMs(a.serverTimestamp || a.submittedAt));
-      state.forwardSubmissions = list;
+
+      const sortNewest = (a, b) => getTimestampMs(b.serverTimestamp || b.submittedAt) - getTimestampMs(a.serverTimestamp || a.submittedAt);
+      forwardList.sort(sortNewest);
+      backList.sort(sortNewest);
+      expertList.sort(sortNewest);
+
+      state.forwardSubmissions = forwardList;
+      state.backSubmissions = backList;
+      state.expertSubmissions = expertList;
+
       if (state.currentUser) {
         smartRefreshCoordinatorUI();
         const modal = document.getElementById('submitted-preview-modal');
@@ -596,7 +718,7 @@ function startRealtimeListeners() {
     (err) => console.error('Submission history snapshot error:', err)
   );
 
-  // 5. Lắng nghe Bản dịch xuôi tổng hợp
+  // 7. Lắng nghe Bản dịch xuôi tổng hợp
   const unsubSynthesis = onSnapshot(
     getForwardSynthesisDoc(),
     (snap) => {
@@ -606,13 +728,22 @@ function startRealtimeListeners() {
     (err) => console.error('Forward synthesis snapshot error:', err)
   );
 
-  activeUnsubscribers = [unsubAccounts, unsubItems, unsubDrafts, unsubHistory, unsubSynthesis];
+  activeUnsubscribers = [
+    unsubAccounts,
+    unsubItems,
+    unsubForwardDrafts,
+    unsubBackDrafts,
+    unsubExpertDrafts,
+    unsubHistory,
+    unsubSynthesis
+  ];
 }
 
 function smartRefreshCoordinatorUI() {
   const activeEl = document.activeElement;
   const isTypingInSynthesis =
-    state.activeTab === 'synthesis' &&
+    state.activeTab === 'forward' &&
+    state.forwardSubTab === 'synthesis' &&
     activeEl &&
     (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT');
 
@@ -641,7 +772,11 @@ async function handleLogout() {
   state.currentUser = null;
   state.accounts = [];
   state.forwardDraftsByUser = {};
+  state.backDraftsByUser = {};
+  state.expertDraftsByUser = {};
   state.forwardSubmissions = [];
+  state.backSubmissions = [];
+  state.expertSubmissions = [];
   state.synthesisDoc = null;
   state.synthesisLocalDrafts = {};
   try {
@@ -654,503 +789,35 @@ async function handleLogout() {
 }
 
 // ============================================================================
-// 6B. LOGIC BẢN DỊCH XUÔI TỔNG HỢP (TỰ SỬA THỦ CÔNG & ĐƯA SANG TRANG CHUYÊN GIA)
-// ============================================================================
-function getSavedSynthesisEntry(itemId) {
-  const docData = state.synthesisDoc;
-  if (docData && docData.draftItems && docData.draftItems[itemId]) {
-    return docData.draftItems[itemId];
-  }
-  if (docData && docData.publishedItems && docData.publishedItems[itemId]) {
-    return docData.publishedItems[itemId];
-  }
-  if (docData && docData.publishedToBackItems && docData.publishedToBackItems[itemId]) {
-    return docData.publishedToBackItems[itemId];
-  }
-  const item = state.items[itemId] || {};
-  return {
-    text: item.t12 || '',
-    note: item.t12Note || '',
-    updatedAt: item.t12UpdatedAt || ''
-  };
-}
-
-function getSynthesisFieldValue(itemId, prop) {
-  if (state.synthesisLocalDrafts[itemId] && prop in state.synthesisLocalDrafts[itemId]) {
-    return state.synthesisLocalDrafts[itemId][prop];
-  }
-  return getSavedSynthesisEntry(itemId)[prop] || '';
-}
-
-function getDirtySynthesisIds() {
-  return Object.keys(state.synthesisLocalDrafts).filter(
-    id => state.synthesisLocalDrafts[id] && Object.keys(state.synthesisLocalDrafts[id]).length > 0
-  );
-}
-
-function hasUnpublishedSynthesisChanges() {
-  const docData = state.synthesisDoc;
-  if (!docData || !docData.publishedToExpert || !docData.publishedItems) return false;
-  return getOrderedItemIds().some(id => {
-    const curText = String(getSynthesisFieldValue(id, 'text') || '').trim();
-    const pubText = String((docData.publishedItems[id] && docData.publishedItems[id].text) || '').trim();
-    return curText !== pubText;
-  });
-}
-
-function hasUnpublishedSynthesisToBackChanges() {
-  const docData = state.synthesisDoc;
-  if (!docData || !docData.publishedToBack || !docData.publishedToBackItems) return false;
-  return getOrderedItemIds().some(id => {
-    const curText = String(getSynthesisFieldValue(id, 'text') || '').trim();
-    const pubText = String((docData.publishedToBackItems[id] && docData.publishedToBackItems[id].text) || '').trim();
-    return curText !== pubText;
-  });
-}
-
-function setSynthesisAutoSaveStatusUI(status, detail = '') {
-  const el = document.getElementById('synthesis-auto-save-status');
-  if (!el) return;
-  if (status === 'saving') {
-    el.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-amber-50 text-amber-800 border border-amber-200';
-    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span><span>Đang tự động lưu...</span>`;
-  } else if (status === 'error') {
-    el.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-rose-50 text-rose-700 border border-rose-200';
-    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>${escapeHtml(detail || 'Lỗi tự động lưu')}</span>`;
-  } else {
-    el.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200';
-    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span><span>${escapeHtml(detail || 'Đã tự động lưu')}</span>`;
-  }
-}
-
-function updateSynthesisLiveProgressUI() {
-  const orderedIds = getOrderedItemIds();
-  const total = orderedIds.length;
-  const completed = orderedIds.filter(id => (getSynthesisFieldValue(id, 'text') || '').trim().length > 0).length;
-  const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
-  const unfinished = total - completed;
-
-  const badge = document.getElementById('synthesis-progress-badge');
-  if (badge) badge.textContent = `${completed}/${total} (${percent}%)`;
-
-  const cntAll = document.getElementById('syn-filter-all');
-  if (cntAll) cntAll.textContent = String(total);
-  const cntUnf = document.getElementById('syn-filter-unfinished');
-  if (cntUnf) cntUnf.textContent = String(unfinished);
-
-  orderedIds.forEach(id => {
-    const numEl = document.getElementById(`syn-row-num-${id}`);
-    if (numEl) {
-      const done = (getSynthesisFieldValue(id, 'text') || '').trim().length > 0;
-      numEl.className = `text-xs font-bold ${done ? 'text-emerald-700' : 'text-slate-500'}`;
-    }
-  });
-}
-
-function updateSynthesisField(itemId, prop, value) {
-  if (!state.items[itemId]) return;
-  const savedVal = getSavedSynthesisEntry(itemId)[prop] || '';
-
-  if (!state.synthesisLocalDrafts[itemId]) state.synthesisLocalDrafts[itemId] = {};
-  if (savedVal === value) {
-    delete state.synthesisLocalDrafts[itemId][prop];
-    if (Object.keys(state.synthesisLocalDrafts[itemId]).length === 0) {
-      delete state.synthesisLocalDrafts[itemId];
-    }
-  } else {
-    state.synthesisLocalDrafts[itemId][prop] = value;
-  }
-
-  updateSynthesisLiveProgressUI();
-
-  if (getDirtySynthesisIds().length > 0) {
-    setSynthesisAutoSaveStatusUI('saving');
-    clearTimeout(synthesisAutoSaveTimer);
-    synthesisAutoSaveTimer = setTimeout(() => {
-      flushAutoSaveSynthesis();
-    }, 650);
-  } else {
-    clearTimeout(synthesisAutoSaveTimer);
-    setSynthesisAutoSaveStatusUI('saved');
-  }
-}
-
-async function flushAutoSaveSynthesis() {
-  clearTimeout(synthesisAutoSaveTimer);
-  const dirtyIds = getDirtySynthesisIds();
-  if (dirtyIds.length === 0) {
-    setSynthesisAutoSaveStatusUI('saved');
-    return;
-  }
-  if (!isCloudReady()) {
-    setSynthesisAutoSaveStatusUI('error', 'Chưa kết nối máy chủ');
-    return;
-  }
-  if (isSynthesisAutoSaving) {
-    hasQueuedSynthesisAutoSave = true;
-    return;
-  }
-
-  isSynthesisAutoSaving = true;
-  setSynthesisAutoSaveStatusUI('saving');
-
-  const nowIso = new Date().toISOString();
-  const draftItemsPatch = {};
-  const sentSnapshot = {};
-
-  dirtyIds.forEach(id => {
-    const prev = getSavedSynthesisEntry(id);
-    const draft = state.synthesisLocalDrafts[id] || {};
-    draftItemsPatch[id] = {
-      text: 'text' in draft ? draft.text : (prev.text || ''),
-      note: 'note' in draft ? draft.note : (prev.note || ''),
-      updatedAt: nowIso
-    };
-    sentSnapshot[id] = { ...draft };
-  });
-
-  const editorName = formatFullNameWithDegree(
-    state.currentUser && state.currentUser.name,
-    state.currentUser && state.currentUser.degree
-  ) || (state.currentUser && state.currentUser.email) || 'Điều phối viên';
-
-  const payload = {
-    updatedAt: nowIso,
-    updatedBy: editorName,
-    updatedByEmail: getUserEmail(fbUser) || (state.currentUser && state.currentUser.email) || '',
-    draftItems: draftItemsPatch
-  };
-
-  try {
-    await setDoc(getForwardSynthesisDoc(), payload, { merge: true });
-    if (!state.synthesisDoc) state.synthesisDoc = {};
-    if (!state.synthesisDoc.draftItems) state.synthesisDoc.draftItems = {};
-    Object.assign(state.synthesisDoc.draftItems, draftItemsPatch);
-    state.synthesisDoc.updatedAt = nowIso;
-
-    Object.entries(sentSnapshot).forEach(([id, sentDraft]) => {
-      if (!state.synthesisLocalDrafts[id]) return;
-      Object.entries(sentDraft).forEach(([prop, sentVal]) => {
-        if (state.synthesisLocalDrafts[id][prop] === sentVal) {
-          delete state.synthesisLocalDrafts[id][prop];
-        }
-      });
-      if (Object.keys(state.synthesisLocalDrafts[id]).length === 0) {
-        delete state.synthesisLocalDrafts[id];
-      }
-    });
-
-    const savedTime = new Date(nowIso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-    setSynthesisAutoSaveStatusUI('saved', `Đã tự động lưu lúc ${savedTime}`);
-  } catch (err) {
-    console.error('Error auto-saving forward synthesis:', err);
-    setSynthesisAutoSaveStatusUI('error', 'Lỗi tự động lưu');
-  } finally {
-    isSynthesisAutoSaving = false;
-    if (hasQueuedSynthesisAutoSave || getDirtySynthesisIds().length > 0) {
-      hasQueuedSynthesisAutoSave = false;
-      clearTimeout(synthesisAutoSaveTimer);
-      synthesisAutoSaveTimer = setTimeout(() => {
-        flushAutoSaveSynthesis();
-      }, 400);
-    }
-  }
-}
-
-function autoResizeTextarea(el) {
-  if (!el) return;
-  el.style.height = 'auto';
-  el.style.height = `${el.scrollHeight}px`;
-}
-
-function focusCellTextarea(tdEl) {
-  if (!tdEl) return;
-  const ta = tdEl.querySelector('textarea');
-  if (ta && document.activeElement !== ta) {
-    ta.focus();
-  }
-}
-
-function setSynthesisFilter(mode) {
-  state.synthesisFilter = mode || 'ALL';
-  renderCoordinatorPage();
-}
-
-function copyTranslatorItemToSynthesis(itemId, subId) {
-  const sub = state.forwardSubmissions.find(s => s.id === subId);
-  if (!sub || !sub.snapshot || !sub.snapshot[itemId]) {
-    showToast('Không tìm thấy nội dung bản dịch để sao chép.', 'error');
-    return;
-  }
-  const textVal = stripLeadingNumber(sub.snapshot[itemId].text || '');
-  if (!textVal.trim()) {
-    showToast('Mục này trong bản đã gửi đang trống.', 'error');
-    return;
-  }
-
-  updateSynthesisField(itemId, 'text', textVal);
-  const ta = document.getElementById(`syn-text-${itemId}`);
-  if (ta) {
-    ta.value = textVal;
-    autoResizeTextarea(ta);
-  }
-  flushAutoSaveSynthesis();
-  showToast('Đã chọn nội dung sang Bản dịch xuôi tổng hợp.', 'success');
-}
-
-function confirmPrefillSynthesisFromSelect() {
-  const sel = document.getElementById('syn-prefill-select');
-  const subId = sel ? sel.value : '';
-  if (!subId) {
-    showToast('Vui lòng chọn một bản dịch đã gửi để nạp.', 'error');
-    return;
-  }
-  const sub = state.forwardSubmissions.find(s => s.id === subId);
-  if (!sub || !sub.snapshot) {
-    showToast('Không tìm thấy bản dịch đã chọn.', 'error');
-    return;
-  }
-
-  const senderLabel = getSubmissionDisplayName(sub);
-  openConfirmDialog(
-    'Nạp bản dịch vào Bản dịch xuôi tổng hợp',
-    `Bạn có chắc chắn muốn nạp toàn bộ nội dung từ bản đã gửi của "${senderLabel}" vào Bản dịch xuôi tổng hợp?\nSau khi nạp, bạn vẫn có thể tự chỉnh sửa thủ công từng mục.`,
-    async () => {
-      const orderedIds = getOrderedItemIds();
-      orderedIds.forEach(id => {
-        const snap = sub.snapshot[id] || {};
-        const txt = stripLeadingNumber(snap.text || '');
-        const nt = snap.note || '';
-        if (!state.synthesisLocalDrafts[id]) state.synthesisLocalDrafts[id] = {};
-        state.synthesisLocalDrafts[id].text = txt;
-        state.synthesisLocalDrafts[id].note = nt;
-      });
-      await flushAutoSaveSynthesis();
-      renderCoordinatorPage();
-      showToast(`Đã nạp bản dịch của ${senderLabel} vào Bản dịch xuôi tổng hợp.`, 'success');
-    }
-  );
-}
-
-function confirmPublishSynthesisToExpert() {
-  if (!isCloudReady()) {
-    showToast('Chưa kết nối máy chủ dữ liệu.', 'error');
-    return;
-  }
-
-  const orderedIds = getOrderedItemIds();
-  const total = orderedIds.length;
-  const completed = orderedIds.filter(id => (getSynthesisFieldValue(id, 'text') || '').trim().length > 0).length;
-
-  if (completed === 0) {
-    showToast('Bản dịch xuôi tổng hợp đang trống. Vui lòng nhập hoặc chọn ít nhất 1 mục trước khi đưa sang trang Chuyên gia.', 'error');
-    return;
-  }
-
-  const isRepublish = Boolean(state.synthesisDoc && state.synthesisDoc.publishedToExpert);
-  const missingNote = completed < total
-    ? `\n(Lưu ý: Hiện mới điền ${completed}/${total} mục, còn ${total - completed} mục chưa có nội dung Tiếng Việt.)`
-    : `\nĐã hoàn thành đầy đủ ${completed}/${total} mục.`;
-
-  openConfirmDialog(
-    isRepublish ? 'Cập nhật Bản dịch xuôi tổng hợp sang trang Chuyên gia' : 'Đưa Bản dịch xuôi tổng hợp sang trang Chuyên gia',
-    `Bản dịch xuôi tổng hợp hiện tại sẽ được hiển thị ngay trên trang Hội đồng chuyên gia để các chuyên gia đánh giá.${missingNote}\nBạn có chắc chắn muốn thực hiện?`,
-    async () => {
-      try {
-        clearTimeout(synthesisAutoSaveTimer);
-        const nowIso = new Date().toISOString();
-        const publishedItems = {};
-
-        orderedIds.forEach(id => {
-          const textVal = String(getSynthesisFieldValue(id, 'text') || '').trim();
-          const noteVal = String(getSynthesisFieldValue(id, 'note') || '').trim();
-          publishedItems[id] = {
-            text: textVal,
-            note: noteVal,
-            updatedAt: nowIso
-          };
-        });
-
-        const publisherName = formatFullNameWithDegree(
-          state.currentUser && state.currentUser.name,
-          state.currentUser && state.currentUser.degree
-        ) || (state.currentUser && state.currentUser.email) || 'Điều phối viên';
-
-        const payload = {
-          draftItems: publishedItems,
-          publishedItems,
-          publishedToExpert: true,
-          publishedAt: nowIso,
-          publishedBy: publisherName,
-          publishedByEmail: getUserEmail(fbUser) || (state.currentUser && state.currentUser.email) || '',
-          updatedAt: nowIso,
-          updatedBy: publisherName,
-          completedCount: completed,
-          totalCount: total
-        };
-
-        await setDoc(getForwardSynthesisDoc(), payload, { merge: true });
-
-        // Đồng bộ song song trường t12 trong beaton_items để tương thích dữ liệu
-        await Promise.all(
-          orderedIds.map(id =>
-            setDoc(
-              getItemDoc(id),
-              {
-                t12: publishedItems[id].text,
-                t12Note: publishedItems[id].note,
-                t12UpdatedAt: nowIso
-              },
-              { merge: true }
-            ).catch(() => {})
-          )
-        );
-
-        state.synthesisDoc = { ...(state.synthesisDoc || {}), ...payload };
-        state.synthesisLocalDrafts = {};
-        renderCoordinatorPage();
-        showToast('Đã đưa Bản dịch xuôi tổng hợp sang trang Hội đồng chuyên gia thành công!', 'success');
-      } catch (err) {
-        console.error('Publish synthesis error:', err);
-        showToast('Lỗi khi đưa Bản dịch xuôi tổng hợp sang trang Chuyên gia.', 'error');
-      }
-    }
-  );
-}
-
-function confirmPublishSynthesisToBack() {
-  if (!isCloudReady()) {
-    showToast('Chưa kết nối máy chủ dữ liệu.', 'error');
-    return;
-  }
-
-  const orderedIds = getOrderedItemIds();
-  const total = orderedIds.length;
-  const completed = orderedIds.filter(id => (getSynthesisFieldValue(id, 'text') || '').trim().length > 0).length;
-
-  if (completed === 0) {
-    showToast('Bản dịch xuôi tổng hợp đang trống. Vui lòng nhập hoặc chọn ít nhất 1 mục trước khi đưa sang trang Dịch ngược.', 'error');
-    return;
-  }
-
-  const isRepublish = Boolean(state.synthesisDoc && state.synthesisDoc.publishedToBack);
-  const missingNote = completed < total
-    ? `\n(Lưu ý: Hiện mới điền ${completed}/${total} mục, còn ${total - completed} mục chưa có nội dung Tiếng Việt.)`
-    : `\nĐã hoàn thành đầy đủ ${completed}/${total} mục.`;
-
-  openConfirmDialog(
-    isRepublish ? 'Cập nhật Bản dịch xuôi tổng hợp sang trang Dịch ngược' : 'Đưa Bản dịch xuôi tổng hợp sang trang Dịch ngược',
-    `Bản dịch xuôi tổng hợp hiện tại sẽ được hiển thị ngay trên trang Dịch ngược để người dịch ngược chuyển ngữ sang Tiếng Anh.${missingNote}\nBạn có chắc chắn muốn thực hiện?`,
-    async () => {
-      try {
-        clearTimeout(synthesisAutoSaveTimer);
-        const nowIso = new Date().toISOString();
-        const publishedToBackItems = {};
-
-        orderedIds.forEach(id => {
-          const textVal = String(getSynthesisFieldValue(id, 'text') || '').trim();
-          const noteVal = String(getSynthesisFieldValue(id, 'note') || '').trim();
-          publishedToBackItems[id] = {
-            text: textVal,
-            note: noteVal,
-            updatedAt: nowIso
-          };
-        });
-
-        const publisherName = formatFullNameWithDegree(
-          state.currentUser && state.currentUser.name,
-          state.currentUser && state.currentUser.degree
-        ) || (state.currentUser && state.currentUser.email) || 'Điều phối viên';
-
-        const payload = {
-          draftItems: publishedToBackItems,
-          publishedToBackItems,
-          publishedToBack: true,
-          publishedToBackAt: nowIso,
-          publishedToBackBy: publisherName,
-          publishedToBackByEmail: getUserEmail(fbUser) || (state.currentUser && state.currentUser.email) || '',
-          updatedAt: nowIso,
-          updatedBy: publisherName,
-          backCompletedCount: completed,
-          totalCount: total
-        };
-
-        await setDoc(getForwardSynthesisDoc(), payload, { merge: true });
-
-        // Đồng bộ song song trường t12 trong beaton_items để tương thích dữ liệu
-        await Promise.all(
-          orderedIds.map(id =>
-            setDoc(
-              getItemDoc(id),
-              {
-                t12: publishedToBackItems[id].text,
-                t12Note: publishedToBackItems[id].note,
-                t12UpdatedAt: nowIso
-              },
-              { merge: true }
-            ).catch(() => {})
-          )
-        );
-
-        state.synthesisDoc = { ...(state.synthesisDoc || {}), ...payload };
-        state.synthesisLocalDrafts = {};
-        renderCoordinatorPage();
-        showToast('Đã đưa Bản dịch xuôi tổng hợp sang trang Dịch ngược thành công!', 'success');
-      } catch (err) {
-        console.error('Publish synthesis to back error:', err);
-        showToast('Lỗi khi đưa Bản dịch xuôi tổng hợp sang trang Dịch ngược.', 'error');
-      }
-    }
-  );
-}
-
-async function exportSynthesisExcel() {
-  const orderedIds = getOrderedItemIds();
-  const isPublished = Boolean(state.synthesisDoc && state.synthesisDoc.publishedToExpert);
-  const pubTime = isPublished && state.synthesisDoc.publishedAt
-    ? formatSavedTime(state.synthesisDoc.publishedAt)
-    : 'Chưa đưa sang trang Chuyên gia';
-  const isPublishedToBack = Boolean(state.synthesisDoc && state.synthesisDoc.publishedToBack);
-  const pubBackTime = isPublishedToBack && state.synthesisDoc.publishedToBackAt
-    ? formatSavedTime(state.synthesisDoc.publishedToBackAt)
-    : 'Chưa đưa sang trang Dịch ngược';
-
-  const metaRows = [
-    ['BẢN DỊCH XUÔI TỔNG HỢP BACK-PAQ-10', ''],
-    ['Trạng thái gửi Chuyên gia', isPublished ? `Đã đưa sang trang Chuyên gia (${pubTime})` : 'Chưa đưa sang trang Chuyên gia'],
-    ['Trạng thái gửi Dịch ngược', isPublishedToBack ? `Đã đưa sang trang Dịch ngược (${pubBackTime})` : 'Chưa đưa sang trang Dịch ngược'],
-    ['Ngày xuất tệp', new Date().toLocaleString('vi-VN')]
-  ];
-
-  const headerRow = ['STT', 'TIẾNG ANH', 'TIẾNG VIỆT', 'GHI CHÚ'];
-  const dataRows = orderedIds.map((id, idx) => {
-    const item = state.items[id] || {};
-    return [
-      idx + 1,
-      toSentenceCase(stripLeadingNumber(item.source || '')),
-      stripLeadingNumber(getSynthesisFieldValue(id, 'text') || ''),
-      getSynthesisFieldValue(id, 'note') || ''
-    ];
-  });
-
-  const dateStamp = new Date().toISOString().slice(0, 10);
-  await exportRowsToExcel(
-    `BanDichXuoiTongHop_BackPAQ10_${dateStamp}`,
-    'BanDichXuoiTongHop',
-    [...metaRows, [], headerRow, ...dataRows],
-    [{ wch: 8 }, { wch: 48 }, { wch: 48 }, { wch: 32 }]
-  );
-}
-
-// ============================================================================
-// 7. RENDER GIAO DIỆN ĐIỀU PHỐI VIÊN (4 TAB + SIDEBAR)
+// 7. RENDER GIAO DIỆN ĐIỀU PHỐI VIÊN (3 MỤC CHÍNH + QUẢN LÝ TÀI KHOẢN)
 // ============================================================================
 function setActiveTab(tab) {
   if (!COORDINATOR_TABS.includes(tab)) return;
-  if (state.activeTab === 'synthesis' && tab !== 'synthesis') {
+  if (state.activeTab === 'forward' && state.forwardSubTab === 'synthesis' && tab !== 'forward') {
     flushAutoSaveSynthesis();
   }
   state.activeTab = tab;
+  renderCoordinatorPage();
+}
+
+function setForwardSubTab(subTab) {
+  if (state.forwardSubTab === 'synthesis' && subTab !== 'synthesis') {
+    flushAutoSaveSynthesis();
+  }
+  state.activeTab = 'forward';
+  state.forwardSubTab = subTab || 'overview';
+  renderCoordinatorPage();
+}
+
+function setBackSubTab(subTab) {
+  state.activeTab = 'back';
+  state.backSubTab = subTab || 'overview';
+  renderCoordinatorPage();
+}
+
+function setExpertSubTab(subTab) {
+  state.activeTab = 'expert';
+  state.expertSubTab = subTab || 'overview';
   renderCoordinatorPage();
 }
 
@@ -1159,18 +826,40 @@ function switchSubmissionsTabFilter(filterKey) {
   renderCoordinatorPage();
 }
 
+function switchBackSubmissionsTabFilter(filterKey) {
+  backSubmissionsTabFilterKey = filterKey || 'ALL';
+  renderCoordinatorPage();
+}
+
+function switchExpertSubmissionsTabFilter(filterKey) {
+  expertSubmissionsTabFilterKey = filterKey || 'ALL';
+  renderCoordinatorPage();
+}
+
 function renderCoordinatorPage() {
   if (!state.currentUser) return;
 
+  const badgeCounts = {
+    forward: state.forwardSubmissions.length,
+    back: state.backSubmissions.length,
+    expert: state.expertSubmissions.length,
+    accounts: state.accounts.length
+  };
+
   const tabsEl = document.getElementById('sidebar-tabs');
   if (tabsEl) {
-    tabsEl.innerHTML = COORDINATOR_TABS.map(t => {
+    tabsEl.innerHTML = COORDINATOR_TABS.map((t, idx) => {
       const active = state.activeTab === t;
+      const divider = idx === 3 ? '<div class="my-1.5 border-t border-sky-100"></div>' : '';
       return `
-        <button type="button" onclick="setActiveTab('${t}')" class="w-full text-left px-3 py-2 text-sm font-semibold rounded-xl transition ${
+        ${divider}
+        <button type="button" onclick="setActiveTab('${t}')" class="w-full text-left px-3 py-2 text-sm font-semibold rounded-xl transition flex items-center justify-between gap-2 ${
           active ? 'bg-sky-500 text-white shadow-sm' : 'text-sky-900 hover:bg-sky-50'
         }">
-          ${TAB_META[t].label}
+          <span>${TAB_META[t].label}</span>
+          <span class="px-2 py-0.5 text-[11px] font-bold rounded-full ${
+            active ? 'bg-white/20 text-white' : 'bg-sky-100 text-sky-800'
+          }">${badgeCounts[t]}</span>
         </button>
       `;
     }).join('');
@@ -1182,9 +871,6 @@ function renderCoordinatorPage() {
       <button type="button" onclick="openOriginalPreviewModal()" class="w-full text-left px-3 py-2 text-xs font-semibold rounded-xl border border-sky-200 bg-sky-50/60 hover:bg-sky-100 text-sky-900 transition">
         Xem bản gốc (EN)
       </button>
-      <button type="button" onclick="openSubmittedModal('ALL')" class="w-full text-left px-3 py-2 text-xs font-semibold rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900 transition">
-        Xem các bản đã gửi (${state.forwardSubmissions.length})
-      </button>
       <button type="button" onclick="openExportModal()" class="w-full text-left px-3 py-2 text-xs font-semibold rounded-xl border border-sky-200 bg-white hover:bg-sky-50 text-sky-900 transition">
         Xuất dữ liệu
       </button>
@@ -1194,14 +880,20 @@ function renderCoordinatorPage() {
   const main = document.getElementById('app-content');
   if (!main) return;
 
-  if (state.activeTab === 'overview') main.innerHTML = renderOverviewTab();
-  else if (state.activeTab === 'submissions') main.innerHTML = renderSubmissionsTab();
-  else if (state.activeTab === 'synthesis') {
-    main.innerHTML = renderSynthesisTab();
-    requestAnimationFrame(() => {
-      document.querySelectorAll('#app-content textarea[data-bind-synthesis]').forEach(autoResizeTextarea);
-    });
-  } else if (state.activeTab === 'accounts') main.innerHTML = renderAccountsTab();
+  if (state.activeTab === 'forward') {
+    main.innerHTML = renderForwardSection();
+    if (state.forwardSubTab === 'synthesis') {
+      requestAnimationFrame(() => {
+        document.querySelectorAll('#app-content textarea[data-bind-synthesis]').forEach(autoResizeTextarea);
+      });
+    }
+  } else if (state.activeTab === 'back') {
+    main.innerHTML = renderBackSection();
+  } else if (state.activeTab === 'expert') {
+    main.innerHTML = renderExpertSection();
+  } else if (state.activeTab === 'accounts') {
+    main.innerHTML = renderAccountsTab();
+  }
 }
 
 // ============================================================================
@@ -1301,13 +993,13 @@ async function handleProfileEditSubmit(e) {
 function openAccountViewModal(accId) {
   const acc = state.accounts.find(a => a.id === accId);
   if (!acc) return;
-  const roleKey = isAllowedCoordinatorEmail(acc.email) ? 'coordinator' : 'forward';
+  const lastAccessMs = getAccountLastAccessMs(acc);
   const setText = (id, val) => {
     const el = document.getElementById(id);
     if (el) el.textContent = val || '—';
   };
   setText('view-acc-name', formatFullNameWithDegree(acc.name, acc.degree) || acc.name || '—');
-  setText('view-acc-role', ROLE_LABELS[roleKey]);
+  setText('view-acc-last-access', lastAccessMs ? formatSavedTime(lastAccessMs) : 'Chưa ghi nhận');
   setText('view-acc-degree', acc.degree || 'Chưa cập nhật');
   setText('view-acc-specialty', acc.specialty || 'Chưa cập nhật');
   setText('view-acc-org', acc.org || 'Chưa cập nhật');
@@ -1315,60 +1007,112 @@ function openAccountViewModal(accId) {
   openModal('account-view-modal');
 }
 
-function copyInviteInfo(accId) {
-  const acc = state.accounts.find(a => a.id === accId);
-  if (!acc) return;
-  const roleLabel = isAllowedCoordinatorEmail(acc.email) ? ROLE_LABELS.coordinator : ROLE_LABELS.forward;
-  const displayName = formatFullNameWithDegree(acc.name, acc.degree) || acc.email;
-  const text = `Mời tham gia Chuyển ngữ - Back Pain Attitudes Questionnaire\n- Chuyên gia: ${displayName}\n- Vai trò: ${roleLabel}\n- Email Google đăng nhập: ${acc.email}\n(Vui lòng mở đường dẫn trang làm việc và bấm "Đăng nhập bằng Google" bằng đúng địa chỉ Email trên)`;
-  const ta = document.createElement('textarea');
-  ta.value = text;
-  ta.style.position = 'fixed';
-  ta.style.left = '-9999px';
-  document.body.appendChild(ta);
-  ta.select();
-  try { document.execCommand('copy'); } catch (_) {}
-  document.body.removeChild(ta);
-  showToast(`Đã sao chép thông tin mời cho ${displayName}.`, 'success');
+// ============================================================================
+// 6. TÍNH TOÁN TIẾN ĐỘ (DỊCH XUÔI / DỊCH NGƯỢC / CHUYÊN GIA) & LẦN TRUY CẬP GẦN NHẤT
+// ============================================================================
+function findUserDraftDoc(draftMap, acc, emailField = 'translatorEmail') {
+  const accEmail = String(acc.email || '').trim().toLowerCase();
+  let draftDoc = draftMap[acc.id] || (acc.authUid && draftMap[acc.authUid]);
+  if (!draftDoc && accEmail) {
+    draftDoc = Object.values(draftMap).find(
+      d => String(d[emailField] || '').trim().toLowerCase() === accEmail
+    );
+  }
+  return draftDoc || null;
 }
 
-// ============================================================================
-// 6. TÍNH TOÁN TIẾN ĐỘ NGƯỜI DỊCH & LỌC BẢN ĐÃ GỬI
-// ============================================================================
 function getTranslatorDraftProgress(acc) {
   const ids = getOrderedItemIds();
   const total = ids.length;
-  const accEmail = String(acc.email || '').trim().toLowerCase();
-
-  let draftDoc = state.forwardDraftsByUser[acc.id] || (acc.authUid && state.forwardDraftsByUser[acc.authUid]);
-  if (!draftDoc && accEmail) {
-    draftDoc = Object.values(state.forwardDraftsByUser).find(
-      d => String(d.translatorEmail || '').trim().toLowerCase() === accEmail
-    );
-  }
-
+  const draftDoc = findUserDraftDoc(state.forwardDraftsByUser, acc, 'translatorEmail');
   const itemsMap = (draftDoc && draftDoc.items) || {};
-  const completed = ids.filter(id => (itemsMap[id] && itemsMap[id].text || '').trim().length > 0).length;
+  const completed = ids.filter(id => ((itemsMap[id] && itemsMap[id].text) || '').trim().length > 0).length;
   const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
-  return { total, completed, percent, updatedAt: (draftDoc && draftDoc.updatedAt) || '' };
+  return { total, completed, percent, hasDraft: Boolean(draftDoc), updatedAt: (draftDoc && draftDoc.updatedAt) || '' };
 }
 
-function getSubmissionsForAccount(acc) {
+function getBackDraftProgress(acc) {
+  const ids = getOrderedItemIds();
+  const total = ids.length;
+  const draftDoc = findUserDraftDoc(state.backDraftsByUser, acc, 'translatorEmail');
+  const itemsMap = (draftDoc && draftDoc.items) || {};
+  const completed = ids.filter(id => ((itemsMap[id] && itemsMap[id].text) || '').trim().length > 0).length;
+  const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+  return { total, completed, percent, hasDraft: Boolean(draftDoc), updatedAt: (draftDoc && draftDoc.updatedAt) || '' };
+}
+
+function getExpertDraftProgress(acc) {
+  const ids = getOrderedItemIds();
+  const total = ids.length;
+  const draftDoc = findUserDraftDoc(state.expertDraftsByUser, acc, 'expertEmail');
+  const forwardEval = (draftDoc && draftDoc.forward) || {};
+  const completed = ids.filter(id => {
+    const entry = forwardEval[id];
+    if (!entry) return false;
+    const sc = Number(entry.score || 0);
+    if (sc < 1 || sc > 4) return false;
+    if (sc <= 3 && !String(entry.comment || '').trim()) return false;
+    return true;
+  }).length;
+  const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+  return { total, completed, percent, hasDraft: Boolean(draftDoc), updatedAt: (draftDoc && draftDoc.updatedAt) || '' };
+}
+
+function getSubmissionsForAccountInList(acc, list) {
   const accEmail = String(acc.email || '').trim().toLowerCase();
-  return state.forwardSubmissions.filter(sub => {
+  return (list || []).filter(sub => {
     const subEmail = String(sub.submittedByEmail || '').trim().toLowerCase();
     return (
-      (acc.id && (sub.translatorKey === acc.id || sub.submittedByUid === acc.id)) ||
-      (acc.authUid && (sub.submittedByUid === acc.authUid || sub.translatorKey === acc.authUid)) ||
+      (acc.id && (sub.translatorKey === acc.id || sub.expertKey === acc.id || sub.submittedByUid === acc.id)) ||
+      (acc.authUid && (sub.submittedByUid === acc.authUid || sub.translatorKey === acc.authUid || sub.expertKey === acc.authUid)) ||
       (accEmail && subEmail === accEmail)
     );
   });
 }
 
+function getSubmissionsForAccount(acc) {
+  return getSubmissionsForAccountInList(acc, state.forwardSubmissions);
+}
+
+function getBackSubmissionsForAccount(acc) {
+  return getSubmissionsForAccountInList(acc, state.backSubmissions);
+}
+
+function getExpertSubmissionsForAccount(acc) {
+  return getSubmissionsForAccountInList(acc, state.expertSubmissions);
+}
+
+function getAccountLastAccessMs(acc) {
+  if (!acc) return 0;
+  const candidates = [
+    getTimestampMs(acc.lastAccessAt),
+    getTimestampMs(acc.updatedAt)
+  ];
+
+  const fd = findUserDraftDoc(state.forwardDraftsByUser, acc, 'translatorEmail');
+  if (fd) candidates.push(getTimestampMs(fd.updatedAt));
+
+  const bd = findUserDraftDoc(state.backDraftsByUser, acc, 'translatorEmail');
+  if (bd) candidates.push(getTimestampMs(bd.updatedAt));
+
+  const ed = findUserDraftDoc(state.expertDraftsByUser, acc, 'expertEmail');
+  if (ed) candidates.push(getTimestampMs(ed.updatedAt));
+
+  [
+    ...getSubmissionsForAccount(acc),
+    ...getBackSubmissionsForAccount(acc),
+    ...getExpertSubmissionsForAccount(acc)
+  ].forEach(sub => {
+    candidates.push(getTimestampMs(sub.serverTimestamp || sub.submittedAt));
+  });
+
+  return Math.max(0, ...candidates);
+}
+
 function matchesSubmissionFilter(sub, filterKey) {
   if (!filterKey || filterKey === 'ALL') return true;
   const keyLower = String(filterKey).trim().toLowerCase();
-  const subKey = String(sub.translatorKey || '').trim();
+  const subKey = String(sub.translatorKey || sub.expertKey || '').trim();
   const subUid = String(sub.submittedByUid || '').trim();
   const subEmail = String(sub.submittedByEmail || '').trim().toLowerCase();
   const subBy = String(sub.submittedBy || '').trim().toLowerCase();
@@ -1393,28 +1137,62 @@ function matchesSubmissionFilter(sub, filterKey) {
   return false;
 }
 
-function renderOverviewTab() {
-  const translators = state.accounts.filter(a => !isAllowedCoordinatorEmail(a.email));
-  const submittedTranslatorCount = translators.filter(a => getSubmissionsForAccount(a).length > 0).length;
-  const totalSubmissions = state.forwardSubmissions.length;
+// ============================================================================
+// 7B. MỤC CHÍNH 1: DỊCH XUÔI (Tổng quan | Bản đã gửi | Bản tổng hợp)
+// ============================================================================
+function renderForwardSection() {
+  const subTabs = [
+    { key: 'overview', label: 'Tổng quan' },
+    { key: 'submissions', label: `Bản đã gửi (${state.forwardSubmissions.length})` },
+    { key: 'synthesis', label: 'Bản tổng hợp' }
+  ];
+
+  let bodyHtml = '';
+  if (state.forwardSubTab === 'submissions') bodyHtml = renderSubmissionsTab();
+  else if (state.forwardSubTab === 'synthesis') bodyHtml = renderSynthesisTab();
+  else bodyHtml = renderOverviewTab();
 
   return `
     <div class="space-y-4">
       <div class="bg-white rounded-2xl px-5 py-3.5 border border-sky-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2.5 flex-wrap">
-          <h2 class="text-lg font-bold text-sky-950">Tổng quan Dịch xuôi</h2>
-          <span class="px-2.5 py-0.5 text-sm font-bold rounded-full bg-sky-100 text-sky-800 border border-sky-200">
-            ${submittedTranslatorCount}/${translators.length} người dịch đã gửi
-          </span>
+          <h2 class="text-lg font-bold text-sky-950">DỊCH XUÔI</h2>
+          <div class="flex flex-wrap items-center gap-1.5">
+            ${subTabs.map(st => `
+              <button type="button" onclick="setForwardSubTab('${st.key}')" class="px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-xl border transition ${
+                state.forwardSubTab === st.key
+                  ? 'bg-sky-500 text-white border-sky-600 shadow-sm'
+                  : 'bg-sky-50/70 text-sky-900 border-sky-200 hover:bg-sky-100'
+              }">
+                ${st.label}
+              </button>
+            `).join('')}
+          </div>
         </div>
-        <button type="button" onclick="exportCSV()" class="px-4 py-2 text-sm font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition">
+        <button type="button" onclick="exportCSV()" class="px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition">
           Xuất bảng tổng hợp Excel
         </button>
       </div>
 
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+function renderOverviewTab() {
+  const translators = state.accounts.filter(acc => {
+    const hasActivity = getTranslatorDraftProgress(acc).hasDraft || getSubmissionsForAccount(acc).length > 0;
+    const isForwardRole = !isAllowedCoordinatorEmail(acc.email) && (!acc.role || acc.role === 'forward' || acc.role === 't1' || acc.role === 't2');
+    return hasActivity || isForwardRole;
+  });
+  const submittedTranslatorCount = translators.filter(a => getSubmissionsForAccount(a).length > 0).length;
+  const totalSubmissions = state.forwardSubmissions.length;
+
+  return `
+    <div class="space-y-4">
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div class="bg-white rounded-2xl p-5 border border-sky-200 shadow-sm">
-          <div class="text-xs font-bold uppercase tracking-wider text-sky-600">Người dịch tham gia</div>
+          <div class="text-xs font-bold uppercase tracking-wider text-sky-600">Người dịch xuôi tham gia</div>
           <div class="text-2xl font-extrabold text-sky-950 mt-1">${translators.length}</div>
         </div>
         <div class="bg-white rounded-2xl p-5 border border-sky-200 shadow-sm">
@@ -1429,7 +1207,7 @@ function renderOverviewTab() {
 
       <div class="bg-white rounded-2xl border border-sky-200 shadow-sm overflow-hidden">
         <div class="px-5 py-3.5 border-b border-sky-200 bg-sky-100/80 flex flex-wrap items-center justify-between gap-2">
-          <h3 class="text-sm font-bold text-sky-950 uppercase tracking-wider">Tiến độ từng người dịch</h3>
+          <h3 class="text-sm font-bold text-sky-950 uppercase tracking-wider">Tiến độ từng người dịch xuôi</h3>
         </div>
 
         ${translators.length === 0 ? `
@@ -1471,7 +1249,7 @@ function renderOverviewTab() {
                     <button type="button" onclick="openAccountViewModal('${escapeAttr(acc.id)}')" class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-sky-200 bg-white hover:bg-sky-50 text-sky-900 transition">
                       Xem thông tin
                     </button>
-                    <button type="button" onclick="openSubmittedModal('${escapeAttr(acc.id)}')" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-600 text-white transition">
+                    <button type="button" onclick="openSubmittedModal('${escapeAttr(acc.id)}', 'forward')" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-600 text-white transition">
                       Xem bản đã gửi (${subs.length})
                     </button>
                   </div>
@@ -1493,18 +1271,6 @@ function renderSubmissionsTab() {
 
   return `
     <div class="space-y-4">
-      <div class="bg-white rounded-2xl px-5 py-3.5 border border-sky-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5 flex-wrap">
-          <h2 class="text-lg font-bold text-sky-950">Bản dịch đã gửi</h2>
-          <span class="px-2.5 py-0.5 text-sm font-bold rounded-full bg-sky-100 text-sky-800 border border-sky-200">
-            ${state.forwardSubmissions.length} bản
-          </span>
-        </div>
-        <button type="button" onclick="exportCSV()" class="px-4 py-2 text-sm font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition">
-          Xuất bảng tổng hợp Excel
-        </button>
-      </div>
-
       ${uniqueTranslators.length > 1 ? `
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" onclick="switchSubmissionsTabFilter('ALL')" class="px-3.5 py-1.5 text-sm font-semibold rounded-xl border transition ${
@@ -1740,22 +1506,475 @@ function renderSynthesisTab() {
   `;
 }
 
+// ============================================================================
+// 7C. MỤC CHÍNH 2: DỊCH NGƯỢC (Tổng quan | Bản đã gửi)
+// ============================================================================
+function renderBackSection() {
+  const subTabs = [
+    { key: 'overview', label: 'Tổng quan' },
+    { key: 'submissions', label: `Bản đã gửi (${state.backSubmissions.length})` }
+  ];
+
+  const bodyHtml = state.backSubTab === 'submissions'
+    ? renderBackSubmissionsTab()
+    : renderBackOverviewTab();
+
+  return `
+    <div class="space-y-4">
+      <div class="bg-white rounded-2xl px-5 py-3.5 border border-sky-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <h2 class="text-lg font-bold text-sky-950">DỊCH NGƯỢC</h2>
+          <div class="flex flex-wrap items-center gap-1.5">
+            ${subTabs.map(st => `
+              <button type="button" onclick="setBackSubTab('${st.key}')" class="px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-xl border transition ${
+                state.backSubTab === st.key
+                  ? 'bg-sky-500 text-white border-sky-600 shadow-sm'
+                  : 'bg-sky-50/70 text-sky-900 border-sky-200 hover:bg-sky-100'
+              }">
+                ${st.label}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+        <button type="button" onclick="exportBackSummaryExcel()" class="px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition">
+          Xuất bảng tổng hợp Excel
+        </button>
+      </div>
+
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+function renderBackOverviewTab() {
+  const isPublishedToBack = Boolean(state.synthesisDoc && state.synthesisDoc.publishedToBack);
+  const pubTime = isPublishedToBack && state.synthesisDoc.publishedToBackAt
+    ? formatSavedTime(state.synthesisDoc.publishedToBackAt)
+    : '';
+
+  const backTranslators = state.accounts.filter(acc => {
+    const hasActivity = getBackDraftProgress(acc).hasDraft || getBackSubmissionsForAccount(acc).length > 0;
+    const isBackRole = acc.role === 'back' || acc.role === 'bt1' || acc.role === 'bt2';
+    return hasActivity || isBackRole;
+  });
+  const submittedCount = backTranslators.filter(a => getBackSubmissionsForAccount(a).length > 0).length;
+
+  return `
+    <div class="space-y-4">
+      ${!isPublishedToBack ? `
+        <div class="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
+          <span>Chưa đưa <strong>Bản dịch xuôi tổng hợp</strong> sang trang Dịch ngược.</span>
+          <button type="button" onclick="setForwardSubTab('synthesis')" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-sky-600 hover:bg-sky-700 text-white transition">
+            Mở Bản dịch xuôi tổng hợp →
+          </button>
+        </div>
+      ` : `
+        <div class="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-2.5 text-xs sm:text-sm text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+          <span>✓ Đã đưa Bản dịch xuôi tổng hợp sang trang Dịch ngược${pubTime ? ` lúc <strong>${pubTime}</strong>` : ''}.</span>
+          <button type="button" onclick="setForwardSubTab('synthesis')" class="text-xs font-semibold text-sky-800 hover:underline">
+            Cập nhật bản tổng hợp
+          </button>
+        </div>
+      `}
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="bg-white rounded-2xl p-5 border border-sky-200 shadow-sm">
+          <div class="text-xs font-bold uppercase tracking-wider text-sky-600">Người dịch ngược tham gia</div>
+          <div class="text-2xl font-extrabold text-sky-950 mt-1">${backTranslators.length}</div>
+        </div>
+        <div class="bg-white rounded-2xl p-5 border border-sky-200 shadow-sm">
+          <div class="text-xs font-bold uppercase tracking-wider text-emerald-600">Người đã gửi bản</div>
+          <div class="text-2xl font-extrabold text-emerald-700 mt-1">${submittedCount} / ${backTranslators.length}</div>
+        </div>
+        <div class="bg-white rounded-2xl p-5 border border-sky-200 shadow-sm">
+          <div class="text-xs font-bold uppercase tracking-wider text-sky-600">Tổng số bản đã gửi</div>
+          <div class="text-2xl font-extrabold text-sky-950 mt-1">${state.backSubmissions.length}</div>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-sky-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-sky-200 bg-sky-100/80">
+          <h3 class="text-sm font-bold text-sky-950 uppercase tracking-wider">Tiến độ từng người dịch ngược</h3>
+        </div>
+
+        ${backTranslators.length === 0 ? `
+          <div class="p-8 text-center text-sm text-slate-500">
+            Chưa có người dịch nào tham gia trang Dịch ngược.
+          </div>
+        ` : `
+          <div class="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${backTranslators.map(acc => {
+              const prog = getBackDraftProgress(acc);
+              const subs = getBackSubmissionsForAccount(acc);
+              const displayName = formatFullNameWithDegree(acc.name, acc.degree) || acc.email;
+              const latestSubTime = subs.length > 0 ? formatSavedTime(subs[0].serverTimestamp || subs[0].submittedAt) : '';
+              return `
+                <div class="p-4 rounded-xl border border-sky-200 bg-sky-50/30 space-y-3">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <div class="font-bold text-sm text-sky-950">${escapeHtml(displayName)}</div>
+                      <div class="text-xs font-mono text-slate-500">${escapeHtml(acc.email || '')}</div>
+                      ${(acc.specialty || acc.org) ? `<div class="text-xs text-slate-500 mt-0.5">${escapeHtml([acc.specialty, acc.org].filter(Boolean).join(' • '))}</div>` : ''}
+                    </div>
+                    <span class="px-2.5 py-0.5 text-xs font-bold rounded-full ${subs.length > 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}">
+                      ${subs.length > 0 ? `Đã gửi ${subs.length} bản` : 'Chưa gửi'}
+                    </span>
+                  </div>
+
+                  <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-medium">
+                      <span class="text-slate-600">Tiến độ bản nháp</span>
+                      <span class="text-sky-900 font-bold">${prog.completed}/${prog.total} (${prog.percent}%)</span>
+                    </div>
+                    <div class="w-full h-2 bg-sky-100 rounded-full overflow-hidden">
+                      <div class="h-full bg-sky-500 rounded-full transition-all duration-300" style="width: ${prog.percent}%"></div>
+                    </div>
+                    ${latestSubTime ? `<div class="text-[11px] text-emerald-700 font-medium">Gửi mới nhất: ${latestSubTime}</div>` : ''}
+                  </div>
+
+                  <div class="pt-2 border-t border-sky-100 flex flex-wrap items-center justify-end gap-2">
+                    <button type="button" onclick="openAccountViewModal('${escapeAttr(acc.id)}')" class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-sky-200 bg-white hover:bg-sky-50 text-sky-900 transition">
+                      Xem thông tin
+                    </button>
+                    <button type="button" onclick="openSubmittedModal('${escapeAttr(acc.id)}', 'back')" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-600 text-white transition">
+                      Xem bản đã gửi (${subs.length})
+                    </button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
+function renderBackSubmissionsTab() {
+  const uniqueTranslators = getUniqueSubmittedBackTranslators();
+  const filtered = backSubmissionsTabFilterKey === 'ALL'
+    ? state.backSubmissions
+    : state.backSubmissions.filter(s => matchesSubmissionFilter(s, backSubmissionsTabFilterKey));
+
+  return `
+    <div class="space-y-4">
+      ${uniqueTranslators.length > 1 ? `
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onclick="switchBackSubmissionsTabFilter('ALL')" class="px-3.5 py-1.5 text-sm font-semibold rounded-xl border transition ${
+            backSubmissionsTabFilterKey === 'ALL'
+              ? 'bg-sky-500 text-white border-sky-600 shadow-sm'
+              : 'bg-white text-sky-900 border-sky-200 hover:bg-sky-50'
+          }">
+            Tất cả (${state.backSubmissions.length})
+          </button>
+          ${uniqueTranslators.map(t => {
+            const active = backSubmissionsTabFilterKey === t.key;
+            const cnt = state.backSubmissions.filter(s => matchesSubmissionFilter(s, t.key)).length;
+            return `
+              <button type="button" onclick="switchBackSubmissionsTabFilter('${escapeAttr(t.key)}')" class="px-3.5 py-1.5 text-sm font-semibold rounded-xl border transition ${
+                active
+                  ? 'bg-sky-500 text-white border-sky-600 shadow-sm'
+                  : 'bg-white text-sky-900 border-sky-200 hover:bg-sky-50'
+              }">
+                ${escapeHtml(t.label)} (${cnt})
+              </button>
+            `;
+          }).join('')}
+        </div>
+      ` : ''}
+
+      ${buildBackSubmittedListHTML(filtered)}
+    </div>
+  `;
+}
+
+// ============================================================================
+// 7D. MỤC CHÍNH 3: ĐÁNH GIÁ CHUYÊN GIA (Tổng hợp đánh giá | Phiếu đã gửi)
+// ============================================================================
+function renderExpertSection() {
+  const subTabs = [
+    { key: 'overview', label: 'Tổng hợp đánh giá' },
+    { key: 'submissions', label: `Phiếu đã gửi (${state.expertSubmissions.length})` }
+  ];
+
+  const bodyHtml = state.expertSubTab === 'submissions'
+    ? renderExpertSubmissionsTab()
+    : renderExpertOverviewTab();
+
+  return `
+    <div class="space-y-4">
+      <div class="bg-white rounded-2xl px-5 py-3.5 border border-sky-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <h2 class="text-lg font-bold text-sky-950">ĐÁNH GIÁ CHUYÊN GIA</h2>
+          <div class="flex flex-wrap items-center gap-1.5">
+            ${subTabs.map(st => `
+              <button type="button" onclick="setExpertSubTab('${st.key}')" class="px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-xl border transition ${
+                state.expertSubTab === st.key
+                  ? 'bg-sky-500 text-white border-sky-600 shadow-sm'
+                  : 'bg-sky-50/70 text-sky-900 border-sky-200 hover:bg-sky-100'
+              }">
+                ${st.label}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+        <button type="button" onclick="exportExpertSummaryExcel()" class="px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition">
+          Xuất bảng tổng hợp Excel
+        </button>
+      </div>
+
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+function renderExpertOverviewTab() {
+  const isPublishedToExpert = Boolean(state.synthesisDoc && state.synthesisDoc.publishedToExpert);
+  const pubTime = isPublishedToExpert && state.synthesisDoc.publishedAt
+    ? formatSavedTime(state.synthesisDoc.publishedAt)
+    : '';
+
+  const expertAccounts = state.accounts.filter(acc => {
+    const hasActivity = getExpertDraftProgress(acc).hasDraft || getExpertSubmissionsForAccount(acc).length > 0;
+    return hasActivity || acc.role === 'expert';
+  });
+  const submittedExperts = getUniqueSubmittedExperts();
+  const submittedAccCount = expertAccounts.filter(a => getExpertSubmissionsForAccount(a).length > 0).length;
+
+  const orderedIds = getOrderedItemIds();
+  const summaryRowsHtml = submittedExperts.length === 0 ? '' : orderedIds.map((id, idx) => {
+    const item = state.items[id] || {};
+    const synItem = (state.synthesisDoc && state.synthesisDoc.publishedItems && state.synthesisDoc.publishedItems[id]) || getSavedSynthesisEntry(id);
+    const viText = stripLeadingNumber((synItem && synItem.text) || '');
+
+    const details = submittedExperts.map(ex => {
+      const snap = (ex.latestSub && ex.latestSub.snapshot && ex.latestSub.snapshot[id]) || {};
+      return {
+        label: ex.label,
+        score: Number(snap.score || 0),
+        comment: String(snap.comment || '').trim()
+      };
+    });
+
+    const validScores = details.filter(d => d.score >= 1 && d.score <= 4);
+    const avg = validScores.length > 0
+      ? (validScores.reduce((s, d) => s + d.score, 0) / validScores.length).toFixed(2)
+      : '—';
+    const agreeCount = validScores.filter(d => d.score >= 3).length;
+    const agreePct = validScores.length > 0 ? Math.round((agreeCount / validScores.length) * 100) : 0;
+    const isLowAgree = validScores.length > 0 && agreePct < 80;
+
+    return `
+      <tr class="border-b border-sky-200 hover:bg-sky-50/30 transition">
+        <td class="border-r border-sky-200 px-2 py-2.5 text-center align-middle w-14 bg-sky-50/40 font-bold text-xs text-sky-900">${idx + 1}</td>
+        <td class="border-r border-sky-200 px-3 py-2.5 text-left align-middle w-[23%] text-sm text-slate-700 whitespace-pre-wrap">${escapeHtml(toSentenceCase(stripLeadingNumber(item.source || '')))}</td>
+        <td class="border-r border-sky-200 px-3 py-2.5 text-left align-middle w-[24%] text-sm font-medium text-sky-950 whitespace-pre-wrap">${viText ? escapeHtml(viText) : '<span class="text-slate-400">—</span>'}</td>
+        <td class="border-r border-sky-200 px-2.5 py-2.5 text-center align-middle w-20 font-bold text-sm text-sky-950">${avg}</td>
+        <td class="border-r border-sky-200 px-2.5 py-2.5 text-center align-middle w-28">
+          <span class="inline-block px-2 py-0.5 rounded-full text-xs font-bold border ${
+            isLowAgree
+              ? 'bg-rose-50 text-rose-700 border-rose-200'
+              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+          }">${agreePct}% (${agreeCount}/${validScores.length})</span>
+        </td>
+        <td class="px-3 py-2.5 text-left align-middle text-xs space-y-1.5">
+          ${details.map(d => {
+            const rb = getRubricItem(d.score);
+            return `
+              <div class="p-2 rounded-lg bg-sky-50/50 border border-sky-100">
+                <div class="flex flex-wrap items-center justify-between gap-1">
+                  <span class="font-bold text-sky-950">${escapeHtml(d.label)}</span>
+                  ${rb
+                    ? `<span class="px-2 py-0.5 rounded border text-[11px] font-bold ${rb.badgeClass}">${rb.score} — ${escapeHtml(rb.level)}</span>`
+                    : '<span class="text-slate-400">—</span>'}
+                </div>
+                ${d.comment ? `<div class="mt-1 text-slate-700 whitespace-pre-wrap">${escapeHtml(d.comment)}</div>` : ''}
+              </div>
+            `;
+          }).join('')}
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  return `
+    <div class="space-y-4">
+      ${!isPublishedToExpert ? `
+        <div class="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
+          <span>Chưa đưa <strong>Bản dịch xuôi tổng hợp</strong> sang trang Hội đồng chuyên gia.</span>
+          <button type="button" onclick="setForwardSubTab('synthesis')" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition">
+            Mở Bản dịch xuôi tổng hợp →
+          </button>
+        </div>
+      ` : `
+        <div class="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-2.5 text-xs sm:text-sm text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+          <span>✓ Đã đưa Bản dịch xuôi tổng hợp sang trang Hội đồng chuyên gia${pubTime ? ` lúc <strong>${pubTime}</strong>` : ''}.</span>
+          <button type="button" onclick="setForwardSubTab('synthesis')" class="text-xs font-semibold text-sky-800 hover:underline">
+            Cập nhật bản tổng hợp
+          </button>
+        </div>
+      `}
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="bg-white rounded-2xl p-5 border border-sky-200 shadow-sm">
+          <div class="text-xs font-bold uppercase tracking-wider text-sky-600">Chuyên gia tham gia</div>
+          <div class="text-2xl font-extrabold text-sky-950 mt-1">${expertAccounts.length}</div>
+        </div>
+        <div class="bg-white rounded-2xl p-5 border border-sky-200 shadow-sm">
+          <div class="text-xs font-bold uppercase tracking-wider text-emerald-600">Chuyên gia đã gửi phiếu</div>
+          <div class="text-2xl font-extrabold text-emerald-700 mt-1">${submittedAccCount} / ${expertAccounts.length}</div>
+        </div>
+        <div class="bg-white rounded-2xl p-5 border border-sky-200 shadow-sm">
+          <div class="text-xs font-bold uppercase tracking-wider text-sky-600">Tổng số phiếu đã gửi</div>
+          <div class="text-2xl font-extrabold text-sky-950 mt-1">${state.expertSubmissions.length}</div>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-sky-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-sky-200 bg-sky-100/80">
+          <h3 class="text-sm font-bold text-sky-950 uppercase tracking-wider">Tiến độ từng chuyên gia</h3>
+        </div>
+
+        ${expertAccounts.length === 0 ? `
+          <div class="p-8 text-center text-sm text-slate-500">
+            Chưa có chuyên gia nào tham gia đánh giá.
+          </div>
+        ` : `
+          <div class="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${expertAccounts.map(acc => {
+              const prog = getExpertDraftProgress(acc);
+              const subs = getExpertSubmissionsForAccount(acc);
+              const displayName = formatFullNameWithDegree(acc.name, acc.degree) || acc.email;
+              const latestSub = subs[0];
+              const latestSubTime = latestSub ? formatSavedTime(latestSub.serverTimestamp || latestSub.submittedAt) : '';
+              return `
+                <div class="p-4 rounded-xl border border-sky-200 bg-sky-50/30 space-y-3">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <div class="font-bold text-sm text-sky-950">${escapeHtml(displayName)}</div>
+                      <div class="text-xs font-mono text-slate-500">${escapeHtml(acc.email || '')}</div>
+                      ${(acc.specialty || acc.org) ? `<div class="text-xs text-slate-500 mt-0.5">${escapeHtml([acc.specialty, acc.org].filter(Boolean).join(' • '))}</div>` : ''}
+                    </div>
+                    <span class="px-2.5 py-0.5 text-xs font-bold rounded-full ${subs.length > 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}">
+                      ${subs.length > 0 ? `Đã gửi ${subs.length} phiếu` : 'Chưa gửi'}
+                    </span>
+                  </div>
+
+                  <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-medium">
+                      <span class="text-slate-600">Tiến độ đánh giá</span>
+                      <span class="text-sky-900 font-bold">${prog.completed}/${prog.total} (${prog.percent}%)</span>
+                    </div>
+                    <div class="w-full h-2 bg-sky-100 rounded-full overflow-hidden">
+                      <div class="h-full bg-sky-500 rounded-full transition-all duration-300" style="width: ${prog.percent}%"></div>
+                    </div>
+                    ${latestSubTime ? `<div class="text-[11px] text-emerald-700 font-medium">Gửi mới nhất: ${latestSubTime}${typeof latestSub.averageScore === 'number' ? ` • TB: ${latestSub.averageScore.toFixed(2)}/4` : ''}</div>` : ''}
+                  </div>
+
+                  <div class="pt-2 border-t border-sky-100 flex flex-wrap items-center justify-end gap-2">
+                    <button type="button" onclick="openAccountViewModal('${escapeAttr(acc.id)}')" class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-sky-200 bg-white hover:bg-sky-50 text-sky-900 transition">
+                      Xem thông tin
+                    </button>
+                    <button type="button" onclick="openSubmittedModal('${escapeAttr(acc.id)}', 'expert')" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-600 text-white transition">
+                      Xem phiếu đã gửi (${subs.length})
+                    </button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+      </div>
+
+      ${submittedExperts.length > 0 ? `
+        <div class="bg-white rounded-2xl border border-sky-200 shadow-sm overflow-hidden">
+          <div class="px-5 py-3.5 border-b border-sky-200 bg-sky-100/80 flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-bold text-sky-950 uppercase tracking-wider">Bảng tổng hợp điểm & góp ý theo từng mục (${submittedExperts.length} chuyên gia)</h3>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full border-collapse table-fixed min-w-[900px]">
+              <thead>
+                <tr class="bg-sky-50 text-sky-950 border-b border-sky-200 text-xs uppercase tracking-wider font-bold">
+                  <th class="border-r border-sky-200 px-2 py-3 text-center align-middle w-14">STT</th>
+                  <th class="border-r border-sky-200 px-3 py-3 text-left align-middle w-[23%]">TIẾNG ANH</th>
+                  <th class="border-r border-sky-200 px-3 py-3 text-left align-middle w-[24%]">TIẾNG VIỆT</th>
+                  <th class="border-r border-sky-200 px-2.5 py-3 text-center align-middle w-20">ĐIỂM TB</th>
+                  <th class="border-r border-sky-200 px-2.5 py-3 text-center align-middle w-28">ĐỒNG THUẬN</th>
+                  <th class="px-3 py-3 text-left align-middle">CHI TIẾT ĐIỂM & GÓP Ý</th>
+                </tr>
+              </thead>
+              <tbody>${summaryRowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function renderExpertSubmissionsTab() {
+  const uniqueExperts = getUniqueSubmittedExperts();
+  const filtered = expertSubmissionsTabFilterKey === 'ALL'
+    ? state.expertSubmissions
+    : state.expertSubmissions.filter(s => matchesSubmissionFilter(s, expertSubmissionsTabFilterKey));
+
+  return `
+    <div class="space-y-4">
+      ${uniqueExperts.length > 1 ? `
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onclick="switchExpertSubmissionsTabFilter('ALL')" class="px-3.5 py-1.5 text-sm font-semibold rounded-xl border transition ${
+            expertSubmissionsTabFilterKey === 'ALL'
+              ? 'bg-sky-500 text-white border-sky-600 shadow-sm'
+              : 'bg-white text-sky-900 border-sky-200 hover:bg-sky-50'
+          }">
+            Tất cả (${state.expertSubmissions.length})
+          </button>
+          ${uniqueExperts.map(ex => {
+            const active = expertSubmissionsTabFilterKey === ex.key;
+            const cnt = state.expertSubmissions.filter(s => matchesSubmissionFilter(s, ex.key)).length;
+            return `
+              <button type="button" onclick="switchExpertSubmissionsTabFilter('${escapeAttr(ex.key)}')" class="px-3.5 py-1.5 text-sm font-semibold rounded-xl border transition ${
+                active
+                  ? 'bg-sky-500 text-white border-sky-600 shadow-sm'
+                  : 'bg-white text-sky-900 border-sky-200 hover:bg-sky-50'
+              }">
+                ${escapeHtml(ex.label)} (${cnt})
+              </button>
+            `;
+          }).join('')}
+        </div>
+      ` : ''}
+
+      ${buildExpertSubmittedListHTML(filtered)}
+    </div>
+  `;
+}
+
+// ============================================================================
+// 7E. QUẢN LÝ TÀI KHOẢN (BỎ CỘT VAI TRÒ & SAO CHÉP MỜI — THAY BẰNG LẦN TRUY CẬP GẦN NHẤT)
+// ============================================================================
 function renderAccountsTab() {
+  const sortedByAccess = [...state.accounts].sort((a, b) => {
+    const diff = getAccountLastAccessMs(b) - getAccountLastAccessMs(a);
+    if (diff !== 0) return diff;
+    return String(a.name || a.email || '').localeCompare(String(b.name || b.email || ''), 'vi');
+  });
+
   return `
     <div class="space-y-4">
       <div class="bg-white rounded-2xl px-5 py-3.5 border border-sky-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2.5 flex-wrap">
           <h2 class="text-lg font-bold text-sky-950">Quản lý Tài khoản</h2>
           <span class="px-2.5 py-0.5 text-sm font-bold rounded-full bg-sky-100 text-sky-800 border border-sky-200">
-            ${state.accounts.length} tài khoản
+            ${sortedByAccess.length} tài khoản
           </span>
         </div>
       </div>
 
       <div class="bg-white rounded-2xl border border-sky-200 shadow-sm overflow-hidden">
-        ${state.accounts.length === 0 ? `
+        ${sortedByAccess.length === 0 ? `
           <div class="p-8 text-center text-sm text-slate-500">
-            Chưa có người dịch nào đăng nhập vào hệ thống.
+            Chưa có tài khoản nào đăng nhập vào hệ thống.
           </div>
         ` : `
           <div class="overflow-x-auto">
@@ -1763,36 +1982,29 @@ function renderAccountsTab() {
               <thead>
                 <tr class="bg-sky-100/80 text-sky-950 border-b border-sky-200 text-xs sm:text-sm uppercase tracking-wider font-bold">
                   <th class="border-r border-sky-200 px-4 py-3 align-middle">Họ và tên</th>
-                  <th class="border-r border-sky-200 px-4 py-3 align-middle">Vai trò</th>
                   <th class="border-r border-sky-200 px-4 py-3 align-middle">Email Google</th>
+                  <th class="border-r border-sky-200 px-4 py-3 align-middle">Lần truy cập gần nhất</th>
                   <th class="px-4 py-3 text-right align-middle">Thao tác</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-sky-200 text-sm">
-                ${state.accounts.map(acc => {
-                  const isCoord = isAllowedCoordinatorEmail(acc.email);
-                  const roleLabel = isCoord ? ROLE_LABELS.coordinator : ROLE_LABELS.forward;
+                ${sortedByAccess.map(acc => {
                   const displayName = formatFullNameWithDegree(acc.name, acc.degree) || acc.email;
+                  const lastAccessMs = getAccountLastAccessMs(acc);
+                  const lastAccessText = lastAccessMs ? formatSavedTime(lastAccessMs) : 'Chưa ghi nhận';
                   return `
                     <tr class="hover:bg-sky-50/40 transition">
                       <td class="border-r border-sky-200 px-4 py-3 align-middle">
                         <div class="font-bold text-sky-950">${escapeHtml(displayName)}</div>
                         ${(acc.specialty || acc.org) ? `<div class="text-xs text-slate-500">${escapeHtml([acc.specialty, acc.org].filter(Boolean).join(' • '))}</div>` : ''}
                       </td>
-                      <td class="border-r border-sky-200 px-4 py-3 align-middle">
-                        <span class="inline-block px-2.5 py-1 rounded-lg font-semibold text-xs ${
-                          isCoord ? 'bg-sky-600 text-white' : 'bg-amber-100 text-amber-900'
-                        }">
-                          ${roleLabel}
-                        </span>
-                      </td>
                       <td class="border-r border-sky-200 px-4 py-3 align-middle font-mono text-slate-700 text-xs">${escapeHtml(acc.email || '')}</td>
-                      <td class="px-4 py-3 align-middle text-right whitespace-nowrap space-x-1.5">
-                        <button type="button" onclick="openAccountViewModal('${escapeAttr(acc.id)}')" class="px-2.5 py-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs font-semibold transition">
+                      <td class="border-r border-sky-200 px-4 py-3 align-middle text-xs sm:text-sm ${lastAccessMs ? 'text-sky-900 font-medium' : 'text-slate-400'}">
+                        ${escapeHtml(lastAccessText)}
+                      </td>
+                      <td class="px-4 py-3 align-middle text-right whitespace-nowrap">
+                        <button type="button" onclick="openAccountViewModal('${escapeAttr(acc.id)}')" class="px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs font-semibold transition">
                           Xem thông tin
-                        </button>
-                        <button type="button" onclick="copyInviteInfo('${escapeAttr(acc.id)}')" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">
-                          Sao chép mời
                         </button>
                       </td>
                     </tr>
@@ -1913,13 +2125,38 @@ function getUniqueSubmittedTranslators() {
   return unique;
 }
 
-function buildSubmittedListHTML(submissionsList) {
+function getUniqueSubmittedBackTranslators() {
+  const unique = [];
+  const seen = new Set();
+  state.backSubmissions.forEach(s => {
+    const key = s.translatorKey || String(s.submittedByEmail || '').toLowerCase() || s.submittedBy || 'unknown';
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push({ key, label: getSubmissionDisplayName(s), latestSub: s });
+    }
+  });
+  return unique;
+}
+
+function getUniqueSubmittedExperts() {
+  const unique = [];
+  const seen = new Set();
+  state.expertSubmissions.forEach(s => {
+    const key = s.expertKey || String(s.submittedByEmail || '').toLowerCase() || s.submittedBy || 'unknown';
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push({ key, label: getSubmissionDisplayName(s), latestSub: s });
+    }
+  });
+  return unique;
+}
+function buildBackSubmittedListHTML(submissionsList) {
   const list = Array.isArray(submissionsList) ? submissionsList : [];
   if (list.length === 0) {
     return `
       <div class="bg-white p-8 rounded-xl border border-sky-200 text-center space-y-2 max-w-2xl mx-auto">
-        <div class="text-base font-bold text-sky-950">Bản dịch xuôi đã gửi</div>
-        <p class="text-sm text-amber-700">Chưa có bản dịch nào được gửi cho Điều phối viên.</p>
+        <div class="text-base font-bold text-sky-950">Bản dịch ngược đã gửi</div>
+        <p class="text-sm text-amber-700">Chưa có bản dịch ngược nào được gửi cho Điều phối viên.</p>
       </div>
     `;
   }
@@ -1941,11 +2178,12 @@ function buildSubmittedListHTML(submissionsList) {
         const isComplete = compCnt >= totalCnt && totalCnt > 0;
 
         const rowsHtml = orderedIds.map((id, idx) => {
-          const item = state.items[id];
-          const snapItem = (sub.snapshot && sub.snapshot[id]) || { text: '', note: '' };
-          const referenceText = item && item.source
-            ? escapeHtml(toSentenceCase(stripLeadingNumber(item.source)))
-            : '<em class="text-slate-400">Trống</em>';
+          const snapItem = (sub.snapshot && sub.snapshot[id]) || { vietnamese: '', text: '', note: '' };
+          const synItem = (state.synthesisDoc && state.synthesisDoc.publishedToBackItems && state.synthesisDoc.publishedToBackItems[id]) || getSavedSynthesisEntry(id);
+          const viText = snapItem.vietnamese || (synItem && synItem.text) || '';
+          const referenceText = viText
+            ? escapeHtml(stripLeadingNumber(viText))
+            : '<span class="text-slate-400">—</span>';
           const translatedText = snapItem.text
             ? escapeHtml(stripLeadingNumber(snapItem.text))
             : '<em class="text-slate-400">Trống</em>';
@@ -1976,7 +2214,7 @@ function buildSubmittedListHTML(submissionsList) {
               </div>
               <div class="flex items-center gap-2 flex-wrap">
                 ${isComplete ? `
-                  <button type="button" onclick="event.preventDefault(); event.stopPropagation(); downloadSubmittedTranslationExcel('${escapeAttr(sub.id)}')" class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-sky-300 bg-white hover:bg-sky-50 text-sky-900 transition">
+                  <button type="button" onclick="event.preventDefault(); event.stopPropagation(); downloadSubmittedBackExcel('${escapeAttr(sub.id)}')" class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-sky-300 bg-white hover:bg-sky-50 text-sky-900 transition">
                     Tải Excel
                   </button>
                 ` : ''}
@@ -1990,9 +2228,92 @@ function buildSubmittedListHTML(submissionsList) {
                 <thead>
                   <tr class="bg-sky-100/80 text-sky-950 border-b border-sky-200 text-xs uppercase tracking-wider font-bold">
                     <th class="border-r border-sky-200 py-2.5 px-3 text-center align-middle w-14">STT</th>
+                    <th class="border-r border-sky-200 py-2.5 px-3 text-left align-middle">TIẾNG VIỆT</th>
+                    <th class="border-r border-sky-200 py-2.5 px-3 text-left align-middle">TIẾNG ANH</th>
+                    <th class="py-2.5 px-3 text-left align-middle">GHI CHÚ</th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+            </div>
+          </details>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function buildExpertSubmittedListHTML(submissionsList) {
+  const list = Array.isArray(submissionsList) ? submissionsList : [];
+  if (list.length === 0) {
+    return `
+      <div class="bg-white p-8 rounded-xl border border-sky-200 text-center space-y-2 max-w-2xl mx-auto">
+        <div class="text-base font-bold text-sky-950">Phiếu đánh giá chuyên gia đã gửi</div>
+        <p class="text-sm text-amber-700">Chưa có phiếu đánh giá nào được gửi cho Điều phối viên.</p>
+      </div>
+    `;
+  }
+
+  const orderedIds = getOrderedItemIds();
+  const totalVersions = list.length;
+
+  return `
+    <div class="space-y-4">
+      <div class="text-xs font-semibold text-sky-800">
+        Tổng cộng ${totalVersions} phiếu đã gửi (sắp xếp từ mới tới cũ)
+      </div>
+      ${list.map((sub, vIdx) => {
+        const versionNum = totalVersions - vIdx;
+        const isLatest = vIdx === 0;
+        const displayTime = formatSavedTime(sub.serverTimestamp || sub.submittedAt) || '—';
+
+        const rowsHtml = orderedIds.map((id, idx) => {
+          const snapItem = (sub.snapshot && sub.snapshot[id]) || {};
+          const scoreNum = Number(snapItem.score || 0);
+          const rb = getRubricItem(scoreNum);
+
+          return `
+            <tr class="border-b border-sky-200 hover:bg-sky-50/40">
+              <td class="border-r border-sky-200 py-2.5 px-3 font-bold text-sky-900 align-middle w-14 text-center bg-sky-50/30">${idx + 1}</td>
+              <td class="border-r border-sky-200 py-2.5 px-3 text-slate-700 text-left align-middle w-[26%] whitespace-pre-wrap">${snapItem.english ? escapeHtml(snapItem.english) : '<span class="text-slate-400">—</span>'}</td>
+              <td class="border-r border-sky-200 py-2.5 px-3 text-sky-950 font-medium text-left align-middle w-[26%] whitespace-pre-wrap">${snapItem.vietnamese ? escapeHtml(snapItem.vietnamese) : '<span class="text-slate-400">—</span>'}</td>
+              <td class="border-r border-sky-200 py-2.5 px-3 text-center align-middle w-[18%]">
+                ${rb
+                  ? `<span class="inline-block px-2.5 py-1 rounded-lg border text-xs font-bold ${rb.badgeClass}">${rb.score} — ${escapeHtml(rb.level)}</span>`
+                  : '<span class="text-slate-400">—</span>'}
+              </td>
+              <td class="py-2.5 px-3 text-slate-700 text-left align-middle whitespace-pre-wrap">${snapItem.comment ? escapeHtml(snapItem.comment) : '<span class="text-slate-400">—</span>'}</td>
+            </tr>
+          `;
+        }).join('');
+
+        return `
+          <details ${isLatest ? 'open' : ''} class="bg-white rounded-2xl border ${isLatest ? 'border-sky-300' : 'border-sky-200'} shadow-sm overflow-hidden">
+            <summary class="cursor-pointer list-none px-5 py-3.5 bg-sky-100/70 hover:bg-sky-100 flex flex-wrap items-center justify-between gap-2 transition">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-lg text-xs font-bold ${isLatest ? 'bg-sky-500 text-white' : 'bg-white text-sky-900 border border-sky-200'}">
+                  Phiếu #${versionNum}${isLatest ? ' • Mới nhất' : ''}
+                </span>
+                <span class="text-sm font-bold text-sky-950">${escapeHtml(getSubmissionDisplayName(sub))}</span>
+                ${sub.submittedByEmail ? `<span class="text-xs font-mono text-sky-700">(${escapeHtml(sub.submittedByEmail)})</span>` : ''}
+                <span class="text-xs text-slate-600">• Lúc: <strong class="text-sky-900">${displayTime}</strong></span>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap">
+                ${typeof sub.averageScore === 'number' ? `<span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-sky-100 text-sky-900 border border-sky-200">TB: ${sub.averageScore.toFixed(2)}/4</span>` : ''}
+                <button type="button" onclick="event.preventDefault(); event.stopPropagation(); downloadSubmittedExpertExcel('${escapeAttr(sub.id)}')" class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-sky-300 bg-white hover:bg-sky-50 text-sky-900 transition">
+                  Tải Excel
+                </button>
+              </div>
+            </summary>
+            <div class="overflow-x-auto border-t border-sky-200">
+              <table class="w-full border-collapse text-sm">
+                <thead>
+                  <tr class="bg-sky-100/80 text-sky-950 border-b border-sky-200 text-xs uppercase tracking-wider font-bold">
+                    <th class="border-r border-sky-200 py-2.5 px-3 text-center align-middle w-14">STT</th>
                     <th class="border-r border-sky-200 py-2.5 px-3 text-left align-middle">TIẾNG ANH</th>
                     <th class="border-r border-sky-200 py-2.5 px-3 text-left align-middle">TIẾNG VIỆT</th>
-                    <th class="py-2.5 px-3 text-left align-middle">GHI CHÚ</th>
+                    <th class="border-r border-sky-200 py-2.5 px-3 text-center align-middle">MỨC ĐỘ PHÙ HỢP</th>
+                    <th class="py-2.5 px-3 text-left align-middle">GÓP Ý CHỈNH SỬA</th>
                   </tr>
                 </thead>
                 <tbody>${rowsHtml}</tbody>
@@ -2009,25 +2330,38 @@ function renderSubmittedModalContent() {
   const titleEl = document.getElementById('submitted-preview-modal-title');
   const bodyEl = document.getElementById('submitted-preview-modal-body');
   if (!bodyEl) return;
-  if (titleEl) titleEl.textContent = 'Lịch sử các bản dịch xuôi đã gửi';
 
-  const uniqueTranslators = getUniqueSubmittedTranslators();
+  const isBack = currentSubmittedModalCategory === 'back';
+  const isExpert = currentSubmittedModalCategory === 'expert';
+  const sourceList = isBack
+    ? state.backSubmissions
+    : (isExpert ? state.expertSubmissions : state.forwardSubmissions);
+  const uniquePeople = isBack
+    ? getUniqueSubmittedBackTranslators()
+    : (isExpert ? getUniqueSubmittedExperts() : getUniqueSubmittedTranslators());
+
+  if (titleEl) {
+    titleEl.textContent = isBack
+      ? 'Lịch sử các bản dịch ngược đã gửi'
+      : (isExpert ? 'Lịch sử phiếu đánh giá chuyên gia đã gửi' : 'Lịch sử các bản dịch xuôi đã gửi');
+  }
+
   const filtered = currentSubmittedModalFilterKey === 'ALL'
-    ? state.forwardSubmissions
-    : state.forwardSubmissions.filter(s => matchesSubmissionFilter(s, currentSubmittedModalFilterKey));
+    ? sourceList
+    : sourceList.filter(s => matchesSubmissionFilter(s, currentSubmittedModalFilterKey));
 
-  const filterHtml = uniqueTranslators.length > 1 ? `
+  const filterHtml = uniquePeople.length > 1 ? `
     <div class="flex flex-wrap items-center gap-2 mb-4">
       <button type="button" onclick="switchSubmittedModalFilter('ALL')" class="px-3 py-1.5 text-xs font-semibold rounded-xl border transition ${
         currentSubmittedModalFilterKey === 'ALL'
           ? 'bg-sky-500 text-white border-sky-600'
           : 'bg-white text-sky-900 border-sky-200 hover:bg-sky-50'
       }">
-        Tất cả (${state.forwardSubmissions.length})
+        Tất cả (${sourceList.length})
       </button>
-      ${uniqueTranslators.map(t => {
+      ${uniquePeople.map(t => {
         const active = currentSubmittedModalFilterKey === t.key;
-        const cnt = state.forwardSubmissions.filter(s => matchesSubmissionFilter(s, t.key)).length;
+        const cnt = sourceList.filter(s => matchesSubmissionFilter(s, t.key)).length;
         return `
           <button type="button" onclick="switchSubmittedModalFilter('${escapeAttr(t.key)}')" class="px-3 py-1.5 text-xs font-semibold rounded-xl border transition ${
             active
@@ -2041,11 +2375,16 @@ function renderSubmittedModalContent() {
     </div>
   ` : '';
 
-  bodyEl.innerHTML = filterHtml + buildSubmittedListHTML(filtered);
+  const listHtml = isBack
+    ? buildBackSubmittedListHTML(filtered)
+    : (isExpert ? buildExpertSubmittedListHTML(filtered) : buildSubmittedListHTML(filtered));
+
+  bodyEl.innerHTML = filterHtml + listHtml;
 }
 
-function openSubmittedModal(filterKey = 'ALL') {
+function openSubmittedModal(filterKey = 'ALL', category = 'forward') {
   currentSubmittedModalFilterKey = filterKey || 'ALL';
+  currentSubmittedModalCategory = category || 'forward';
   renderSubmittedModalContent();
   openModal('submitted-preview-modal');
 }
@@ -2193,19 +2532,204 @@ async function exportCSV() {
   );
 }
 
+async function downloadSubmittedBackExcel(versionId) {
+  const sub = state.backSubmissions.find(x => x.id === versionId);
+  if (!sub) {
+    showToast('Không tìm thấy bản dịch ngược để tải xuống.', 'error');
+    return;
+  }
+
+  const orderedIds = getOrderedItemIds();
+  const sentTime = formatSavedTime(sub.serverTimestamp || sub.submittedAt) || '—';
+  const senderDisplayName = getSubmissionDisplayName(sub);
+  const metaRows = [
+    ['BẢN DỊCH NGƯỢC ĐÃ GỬI BACK-PAQ-10', ''],
+    ['Người dịch', `${senderDisplayName}${sub.submittedByEmail ? ` (${sub.submittedByEmail})` : ''}`],
+    ['Thời gian gửi', sentTime]
+  ];
+
+  const headerRow = ['STT', 'TIẾNG VIỆT', 'TIẾNG ANH', 'GHI CHÚ'];
+  const dataRows = orderedIds.map((id, idx) => {
+    const snapItem = (sub.snapshot && sub.snapshot[id]) || { vietnamese: '', text: '', note: '' };
+    const synItem = (state.synthesisDoc && state.synthesisDoc.publishedToBackItems && state.synthesisDoc.publishedToBackItems[id]) || getSavedSynthesisEntry(id);
+    return [
+      idx + 1,
+      stripLeadingNumber(snapItem.vietnamese || (synItem && synItem.text) || ''),
+      stripLeadingNumber(snapItem.text || ''),
+      snapItem.note || ''
+    ];
+  });
+
+  const safeName = String(senderDisplayName || 'DichNguoc').replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 28);
+  const dateStamp = (sub.submittedAt || new Date().toISOString()).slice(0, 10);
+  await exportRowsToExcel(
+    `BanDichNguoc_${safeName}_${dateStamp}`,
+    'BanDichNguoc',
+    [...metaRows, [], headerRow, ...dataRows],
+    [{ wch: 8 }, { wch: 48 }, { wch: 48 }, { wch: 32 }]
+  );
+}
+
+async function exportBackSummaryExcel() {
+  const orderedIds = getOrderedItemIds();
+  const translators = getUniqueSubmittedBackTranslators();
+
+  const headerRow = ['STT', 'TIẾNG ANH (GỐC)', 'TIẾNG VIỆT (TỔNG HỢP)'];
+  const colWidths = [{ wch: 8 }, { wch: 44 }, { wch: 44 }];
+
+  translators.forEach(t => {
+    headerRow.push(`TIẾNG ANH DỊCH NGƯỢC (${t.label})`);
+    headerRow.push(`GHI CHÚ (${t.label})`);
+    colWidths.push({ wch: 44 }, { wch: 28 });
+  });
+
+  if (translators.length === 0) {
+    headerRow.push('TIẾNG ANH DỊCH NGƯỢC', 'GHI CHÚ');
+    colWidths.push({ wch: 44 }, { wch: 28 });
+  }
+
+  const dataRows = orderedIds.map((id, idx) => {
+    const item = state.items[id] || {};
+    const synItem = (state.synthesisDoc && state.synthesisDoc.publishedToBackItems && state.synthesisDoc.publishedToBackItems[id]) || getSavedSynthesisEntry(id);
+    const row = [
+      idx + 1,
+      toSentenceCase(stripLeadingNumber(item.source || '')),
+      stripLeadingNumber((synItem && synItem.text) || '')
+    ];
+
+    if (translators.length === 0) {
+      row.push('', '');
+    } else {
+      translators.forEach(t => {
+        const snap = (t.latestSub && t.latestSub.snapshot && t.latestSub.snapshot[id]) || { text: '', note: '' };
+        row.push(stripLeadingNumber(snap.text || ''));
+        row.push(snap.note || '');
+      });
+    }
+    return row;
+  });
+
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  await exportRowsToExcel(
+    `TongHop_DichNguoc_BackPAQ10_${dateStamp}`,
+    'TongHopDichNguoc',
+    [headerRow, ...dataRows],
+    colWidths
+  );
+}
+
+async function downloadSubmittedExpertExcel(versionId) {
+  const sub = state.expertSubmissions.find(x => x.id === versionId);
+  if (!sub) {
+    showToast('Không tìm thấy phiếu đánh giá để tải xuống.', 'error');
+    return;
+  }
+
+  const orderedIds = getOrderedItemIds();
+  const sentTime = formatSavedTime(sub.serverTimestamp || sub.submittedAt) || '—';
+  const senderDisplayName = getSubmissionDisplayName(sub);
+  const metaRows = [
+    ['PHIẾU ĐÁNH GIÁ HỘI ĐỒNG CHUYÊN GIA — BACK-PAQ-10', ''],
+    ['Chuyên gia', `${senderDisplayName}${sub.submittedByEmail ? ` (${sub.submittedByEmail})` : ''}`],
+    ['Thời gian gửi', sentTime],
+    ['Điểm trung bình', typeof sub.averageScore === 'number' ? `${sub.averageScore.toFixed(2)} / 4` : '—']
+  ];
+
+  const headerRow = ['STT', 'TIẾNG ANH', 'TIẾNG VIỆT', 'MỨC ĐỘ PHÙ HỢP', 'GÓP Ý CHỈNH SỬA'];
+  const dataRows = orderedIds.map((id, idx) => {
+    const snapItem = (sub.snapshot && sub.snapshot[id]) || {};
+    const rb = getRubricItem(snapItem.score);
+    return [
+      idx + 1,
+      snapItem.english || '',
+      snapItem.vietnamese || '',
+      rb ? `${rb.score} - ${rb.level}` : '',
+      snapItem.comment || ''
+    ];
+  });
+
+  const safeName = String(senderDisplayName || 'ChuyenGia').replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 24);
+  const dateStamp = (sub.submittedAt || new Date().toISOString()).slice(0, 10);
+  await exportRowsToExcel(
+    `DanhGia_ChuyenGia_${safeName}_${dateStamp}`,
+    'DanhGiaChuyenGia',
+    [...metaRows, [], headerRow, ...dataRows],
+    [{ wch: 8 }, { wch: 42 }, { wch: 42 }, { wch: 22 }, { wch: 36 }]
+  );
+}
+
+async function exportExpertSummaryExcel() {
+  const orderedIds = getOrderedItemIds();
+  const experts = getUniqueSubmittedExperts();
+
+  const headerRow = ['STT', 'TIẾNG ANH', 'TIẾNG VIỆT', 'ĐIỂM TB', 'ĐỒNG THUẬN (≥3)'];
+  const colWidths = [{ wch: 8 }, { wch: 40 }, { wch: 40 }, { wch: 12 }, { wch: 18 }];
+
+  experts.forEach(ex => {
+    headerRow.push(`ĐIỂM (${ex.label})`);
+    headerRow.push(`GÓP Ý (${ex.label})`);
+    colWidths.push({ wch: 18 }, { wch: 32 });
+  });
+
+  const dataRows = orderedIds.map((id, idx) => {
+    const item = state.items[id] || {};
+    const synItem = (state.synthesisDoc && state.synthesisDoc.publishedItems && state.synthesisDoc.publishedItems[id]) || getSavedSynthesisEntry(id);
+    const validScores = [];
+    const perExpertCells = [];
+
+    experts.forEach(ex => {
+      const snap = (ex.latestSub && ex.latestSub.snapshot && ex.latestSub.snapshot[id]) || {};
+      const sc = Number(snap.score || 0);
+      const rb = getRubricItem(sc);
+      if (sc >= 1 && sc <= 4) validScores.push(sc);
+      perExpertCells.push(rb ? `${rb.score} - ${rb.level}` : '', snap.comment || '');
+    });
+
+    const avg = validScores.length > 0
+      ? (validScores.reduce((s, v) => s + v, 0) / validScores.length).toFixed(2)
+      : '';
+    const agreeCount = validScores.filter(v => v >= 3).length;
+    const agreeText = validScores.length > 0
+      ? `${Math.round((agreeCount / validScores.length) * 100)}% (${agreeCount}/${validScores.length})`
+      : '';
+
+    return [
+      idx + 1,
+      toSentenceCase(stripLeadingNumber(item.source || '')),
+      stripLeadingNumber((synItem && synItem.text) || ''),
+      avg,
+      agreeText,
+      ...perExpertCells
+    ];
+  });
+
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  await exportRowsToExcel(
+    `TongHop_DanhGiaChuyenGia_BackPAQ10_${dateStamp}`,
+    'TongHopChuyenGia',
+    [headerRow, ...dataRows],
+    colWidths
+  );
+}
+
 function exportJSON() {
   const payload = {
     exportedAt: new Date().toISOString(),
     accounts: state.accounts,
     items: state.items,
+    synthesisDoc: state.synthesisDoc,
     forwardDraftsByUser: state.forwardDraftsByUser,
-    forwardSubmissions: state.forwardSubmissions
+    backDraftsByUser: state.backDraftsByUser,
+    expertDraftsByUser: state.expertDraftsByUser,
+    forwardSubmissions: state.forwardSubmissions,
+    backSubmissions: state.backSubmissions,
+    expertSubmissions: state.expertSubmissions
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `SaoLuu_DichXuoi_BackPAQ10_${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `SaoLuu_BackPAQ10_${new Date().toISOString().slice(0, 10)}.json`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -2219,11 +2743,14 @@ function exportJSON() {
 Object.assign(window, {
   handleGoogleLogin,
   handleLogout,
+  toggleSidebar,
   setActiveTab,
+  setForwardSubTab,
+  setBackSubTab,
+  setExpertSubTab,
   openProfileEditModal,
   handleProfileEditSubmit,
   openAccountViewModal,
-  copyInviteInfo,
   openModal,
   closeModal,
   openExportModal,
@@ -2231,6 +2758,8 @@ Object.assign(window, {
   openSubmittedModal,
   switchSubmittedModalFilter,
   switchSubmissionsTabFilter,
+  switchBackSubmissionsTabFilter,
+  switchExpertSubmissionsTabFilter,
   setSynthesisFilter,
   updateSynthesisField,
   flushAutoSaveSynthesis,
@@ -2242,6 +2771,10 @@ Object.assign(window, {
   confirmPublishSynthesisToBack,
   exportSynthesisExcel,
   downloadSubmittedTranslationExcel,
+  downloadSubmittedBackExcel,
+  downloadSubmittedExpertExcel,
+  exportBackSummaryExcel,
+  exportExpertSummaryExcel,
   exportJSON,
   exportCSV
 });
