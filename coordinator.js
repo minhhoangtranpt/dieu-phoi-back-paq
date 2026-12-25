@@ -2631,8 +2631,9 @@ function renderExpertOverview() {
 
   const matrixRowsHtml = orderedIds.map((id, idx) => {
     const item = state.items[id] || {};
-    const synItem = (state.synthesisDoc && state.synthesisDoc.publishedItems && state.synthesisDoc.publishedItems[id])
-      || getSavedSynthesisEntry(id);
+    const synItem = (state.synthesisDoc && state.synthesisDoc.publishedToExpert && state.synthesisDoc.publishedItems && state.synthesisDoc.publishedItems[id])
+      ? state.synthesisDoc.publishedItems[id]
+      : null;
     const viText = stripLeadingNumber((synItem && synItem.text) || '');
 
     const evals = latestSubs.map(sub => {
@@ -3596,7 +3597,9 @@ async function exportExpertSummaryExcel() {
 
   const dataRows = orderedIds.map((id, idx) => {
     const item = state.items[id] || {};
-    const synItem = (state.synthesisDoc && state.synthesisDoc.publishedItems && state.synthesisDoc.publishedItems[id]) || getSavedSynthesisEntry(id);
+    const synItem = (state.synthesisDoc && state.synthesisDoc.publishedToExpert && state.synthesisDoc.publishedItems && state.synthesisDoc.publishedItems[id])
+      ? state.synthesisDoc.publishedItems[id]
+      : null;
 
     const scores = latestSubs
       .map(s => Number((s.snapshot && s.snapshot[id] && s.snapshot[id].score) || 0))
