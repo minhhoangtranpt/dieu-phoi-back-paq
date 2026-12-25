@@ -2627,7 +2627,7 @@ function renderExpertOverview() {
 
   let totalScoreSum = 0;
   let totalScoreCount = 0;
-  let agreeCount = 0;
+  const icviValues = [];
 
   const matrixRowsHtml = orderedIds.map((id, idx) => {
     const item = state.items[id] || {};
@@ -2645,15 +2645,25 @@ function renderExpertOverview() {
     }).filter(e => e.score >= 1 && e.score <= 4);
 
     let avgStr = '—';
-    let agreeStr = '—';
+    let icviHtml = '<span class="text-slate-400 font-normal">—</span>';
     if (evals.length > 0) {
       const sSum = evals.reduce((acc, e) => acc + e.score, 0);
       const ag = evals.filter(e => e.score >= 3).length;
+      const itemMean = sSum / evals.length;
+      const itemIcvi = ag / evals.length;
+
       totalScoreSum += sSum;
       totalScoreCount += evals.length;
-      agreeCount += ag;
-      avgStr = (sSum / evals.length).toFixed(2);
-      agreeStr = `${Math.round((ag / evals.length) * 100)}% (${ag}/${evals.length})`;
+      icviValues.push(itemIcvi);
+
+      avgStr = itemMean.toFixed(2);
+      const icviColorClass = itemIcvi >= 0.8
+        ? 'text-emerald-700'
+        : (itemIcvi >= 0.7 ? 'text-amber-700' : 'text-rose-700');
+      icviHtml = `
+        <div class="font-bold text-sm ${icviColorClass}">${itemIcvi.toFixed(2)}</div>
+        <div class="text-[11px] font-medium text-slate-500">(${ag}/${evals.length})</div>
+      `;
     }
 
     const detailHtml = evals.length === 0
@@ -2672,17 +2682,23 @@ function renderExpertOverview() {
     return `
       <tr class="border-b border-sky-200 hover:bg-sky-50/30">
         <td class="border-r border-sky-200 px-2 py-2.5 text-center align-middle w-12 bg-sky-50/40 font-bold text-xs text-sky-900">${idx + 1}</td>
-        <td class="border-r border-sky-200 px-3 py-2.5 text-left align-middle w-[22%] bg-sky-50/20 text-xs sm:text-sm text-sky-950 whitespace-pre-wrap">${escapeHtml(toSentenceCase(stripLeadingNumber(item.source || '')))}</td>
-        <td class="border-r border-sky-200 px-3 py-2.5 text-left align-middle w-[22%] bg-white text-xs sm:text-sm text-sky-950 font-medium whitespace-pre-wrap">${viText ? escapeHtml(viText) : '<span class="text-slate-400">—</span>'}</td>
-        <td class="border-r border-sky-200 px-2 py-2.5 text-center align-middle w-20 font-bold text-sm text-sky-950">${avgStr}</td>
-        <td class="border-r border-sky-200 px-2 py-2.5 text-center align-middle w-28 text-xs font-semibold text-emerald-700">${agreeStr}</td>
+        <td class="border-r border-sky-200 px-3 py-2.5 text-left align-middle w-[21%] bg-sky-50/20 text-xs sm:text-sm text-sky-950 whitespace-pre-wrap">${escapeHtml(toSentenceCase(stripLeadingNumber(item.source || '')))}</td>
+        <td class="border-r border-sky-200 px-3 py-2.5 text-left align-middle w-[21%] bg-white text-xs sm:text-sm text-sky-950 font-medium whitespace-pre-wrap">${viText ? escapeHtml(viText) : '<span class="text-slate-400">—</span>'}</td>
+        <td class="border-r border-sky-200 px-2 py-2.5 text-center align-middle w-24 font-bold text-sm text-sky-950">${avgStr}</td>
+        <td class="border-r border-sky-200 px-2 py-2.5 text-center align-middle w-24">${icviHtml}</td>
         <td class="px-3 py-2.5 text-left align-middle bg-white">${detailHtml}</td>
       </tr>
     `;
   }).join('');
 
   const overallAvg = totalScoreCount > 0 ? (totalScoreSum / totalScoreCount).toFixed(2) : '—';
-  const overallAgree = totalScoreCount > 0 ? `${Math.round((agreeCount / totalScoreCount) * 100)}%` : '—';
+  const sCviAve = icviValues.length > 0
+    ? icviValues.reduce((sum, val) => sum + val, 0) / icviValues.length
+    : null;
+  const sCviAveStr = sCviAve !== null ? sCviAve.toFixed(2) : '—';
+  const sCviColorClass = sCviAve === null
+    ? 'text-sky-950'
+    : (sCviAve >= 0.9 ? 'text-emerald-700' : (sCviAve >= 0.8 ? 'text-sky-700' : 'text-amber-700'));
 
   return `
     <div class="space-y-4">
@@ -2705,9 +2721,9 @@ function renderExpertOverview() {
           <div class="text-xs font-semibold text-slate-500">Điểm trung bình chung</div>
           <div class="text-2xl font-extrabold text-sky-700 mt-1">${overallAvg}${overallAvg !== '—' ? '/4' : ''}</div>
         </div>
-        <div class="bg-white rounded-2xl p-4 border border-sky-200 shadow-sm">
-          <div class="text-xs font-semibold text-slate-500">Tỷ lệ đồng thuận (≥ 3)</div>
-          <div class="text-2xl font-extrabold text-emerald-700 mt-1">${overallAgree}</div>
+        <div class="bg-white rounded-2xl p-4 border border-sky-200 shadow-sm" title="Trung bình cộng I-CVI của tất cả các mục">
+          <div class="text-xs font-semibold text-slate-500">S-CVI/Ave</div>
+          <div class="text-2xl font-extrabold ${sCviColorClass} mt-1">${sCviAveStr}</div>
         </div>
       </div>
 
@@ -2775,24 +2791,39 @@ function renderExpertOverview() {
         `}
       </div>
 
-      <!-- Bảng tổng hợp 24 mục -->
+      <!-- Bảng tổng hợp 24 mục kèm Điểm TB từng mục, I-CVI và S-CVI/Ave -->
       <div class="bg-white rounded-2xl border border-sky-200 shadow-sm overflow-hidden">
-        <div class="px-5 py-3.5 bg-sky-100/80 border-b border-sky-200">
-          <h3 class="text-sm font-bold text-sky-950 uppercase tracking-wider">Tổng hợp điểm &amp; góp ý theo từng mục</h3>
+        <div class="px-5 py-3.5 bg-sky-100/80 border-b border-sky-200 flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm font-bold text-sky-950 uppercase tracking-wider">Tổng hợp điểm &amp; chỉ số CVI theo từng mục</h3>
+          <span class="text-xs text-sky-800 font-medium">I-CVI = (Số chuyên gia chấm 3–4) / (Tổng chuyên gia) • S-CVI/Ave = TB các I-CVI</span>
         </div>
         <div class="overflow-x-auto">
-          <table class="w-full border-collapse min-w-[840px]">
+          <table class="w-full border-collapse min-w-[860px]">
             <thead>
               <tr class="bg-sky-50/70 text-sky-950 border-b border-sky-200 text-xs uppercase tracking-wider font-bold">
                 <th class="border-r border-sky-200 px-2 py-3 text-center w-12">STT</th>
-                <th class="border-r border-sky-200 px-3 py-3 text-left w-[22%]">TIẾNG ANH</th>
-                <th class="border-r border-sky-200 px-3 py-3 text-left w-[22%]">TIẾNG VIỆT</th>
-                <th class="border-r border-sky-200 px-2 py-3 text-center w-20">ĐIỂM TB</th>
-                <th class="border-r border-sky-200 px-2 py-3 text-center w-28">ĐỒNG THUẬN</th>
+                <th class="border-r border-sky-200 px-3 py-3 text-left w-[21%]">TIẾNG ANH</th>
+                <th class="border-r border-sky-200 px-3 py-3 text-left w-[21%]">TIẾNG VIỆT</th>
+                <th class="border-r border-sky-200 px-2 py-3 text-center w-24">ĐIỂM TB</th>
+                <th class="border-r border-sky-200 px-2 py-3 text-center w-24">I-CVI</th>
                 <th class="px-3 py-3 text-left">CHI TIẾT ĐIỂM &amp; GÓP Ý</th>
               </tr>
             </thead>
             <tbody>${matrixRowsHtml}</tbody>
+            <tfoot>
+              <tr class="bg-sky-100/70 border-t-2 border-sky-200 font-bold text-sky-950 text-xs sm:text-sm">
+                <td colspan="3" class="border-r border-sky-200 px-3.5 py-3 text-right uppercase tracking-wider">
+                  Tổng hợp toàn thang đo (Điểm TB chung &amp; S-CVI/Ave)
+                </td>
+                <td class="border-r border-sky-200 px-2 py-3 text-center text-sky-950">${overallAvg}</td>
+                <td class="border-r border-sky-200 px-2 py-3 text-center ${sCviColorClass}">${sCviAveStr}</td>
+                <td class="px-3 py-3 text-left text-xs font-medium text-slate-600">
+                  ${latestSubs.length > 0
+                    ? `Tính trên ${icviValues.length}/${orderedIds.length} mục từ ${latestSubs.length} chuyên gia đã gửi phiếu`
+                    : 'Chưa có phiếu đánh giá nào được gửi'}
+                </td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>
@@ -3482,68 +3513,23 @@ async function exportCSV() {
       synNote
     ];
     latestSubs.forEach(sub => {
-      const snap = (sub.snapshot && sub.snapshot[id]) || {};
-      row.push(stripLeadingNumber(snap.text || ''), snap.note || '');
-    });
-    return row;
-  });
-
-  const stamp = new Date().toISOString().slice(0, 10);
-  await writeExcelOrCsv(`TongHop_DichXuoi_BackPAQ10_${stamp}`, 'TongHopDichXuoi', [headerRow, ...dataRows], colWidths);
-}
-
-// Xuất Excel tổng hợp Dịch ngược (đối chiếu EN gốc - VI tổng hợp - EN dịch ngược)
-async function exportBackSummaryExcel() {
-  const orderedIds = getOrderedItemIds();
-  const subs = getNonCoordinatorBackSubmissions();
-  const latestMap = new Map();
-  subs.forEach(s => {
-    const key = String(s.submittedByEmail || '').trim().toLowerCase() || s.translatorKey || s.id;
-    if (!latestMap.has(key)) latestMap.set(key, s);
-  });
-  const latestSubs = Array.from(latestMap.values());
-
-  const headerRow = ['STT', 'TIẾNG ANH GỐC', 'TIẾNG VIỆT TỔNG HỢP'];
-  const colWidths = [8, 44, 44];
-
-  latestSubs.forEach((sub, i) => {
-    const label = getSubmissionDisplayName(sub, `Dịch ngược ${i + 1}`);
-    headerRow.push(`TIẾNG ANH DỊCH NGƯỢC - ${label}`, `GHI CHÚ - ${label}`);
-    colWidths.push(44, 26);
-  });
-
-  const dataRows = orderedIds.map((id, idx) => {
-    const item = state.items[id] || {};
-    const synItem = (state.synthesisDoc && state.synthesisDoc.publishedToBackItems && state.synthesisDoc.publishedToBackItems[id]) || getSavedSynthesisEntry(id);
-    const row = [
-      idx + 1,
-      toSentenceCase(stripLeadingNumber(item.source || '')),
-      stripLeadingNumber((synItem && synItem.text) || '')
-    ];
-    latestSubs.forEach(sub => {
-      const snap = (sub.snapshot && sub.snapshot[id]) || {};
-      row.push(stripLeadingNumber(snap.text || ''), snap.note || '');
-    });
-    return row;
-  });
-
-  const stamp = new Date().toISOString().slice(0, 10);
-  await writeExcelOrCsv(`TongHop_DichNguoc_BackPAQ10_${stamp}`, 'TongHopDichNguoc', [headerRow, ...dataRows], colWidths);
-}
-
-// Xuất Excel tổng hợp Đánh giá chuyên gia
+// Xuất Excel tổng hợp Đánh giá chuyên gia (kèm Điểm TB từng mục, I-CVI và S-CVI/Ave)
 async function exportExpertSummaryExcel() {
   const orderedIds = getOrderedItemIds();
   const latestSubs = getLatestExpertSubPerMember();
 
-  const headerRow = ['STT', 'TIẾNG ANH', 'TIẾNG VIỆT (TỔNG HỢP)', 'ĐIỂM TB', 'TỶ LỆ ĐỒNG THUẬN (>=3)'];
-  const colWidths = [8, 42, 42, 12, 22];
+  const headerRow = ['STT', 'TIẾNG ANH', 'TIẾNG VIỆT (TỔNG HỢP)', 'ĐIỂM TB TỪNG MỤC', 'I-CVI', 'ĐỒNG THUẬN (>=3)'];
+  const colWidths = [8, 42, 42, 18, 12, 18];
 
   latestSubs.forEach((sub, i) => {
     const label = getSubmissionDisplayName(sub, `Chuyên gia ${i + 1}`);
     headerRow.push(`ĐIỂM - ${label}`, `GÓP Ý - ${label}`);
     colWidths.push(18, 32);
   });
+
+  let totalScoreSum = 0;
+  let totalScoreCount = 0;
+  const icviValues = [];
 
   const dataRows = orderedIds.map((id, idx) => {
     const item = state.items[id] || {};
@@ -3552,15 +3538,33 @@ async function exportExpertSummaryExcel() {
     const scores = latestSubs
       .map(s => Number((s.snapshot && s.snapshot[id] && s.snapshot[id].score) || 0))
       .filter(sc => sc >= 1 && sc <= 4);
-    const avg = scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2) : '';
-    const agree = scores.length ? `${Math.round((scores.filter(sc => sc >= 3).length / scores.length) * 100)}%` : '';
+
+    let avgVal = '';
+    let icviVal = '';
+    let agreeLabel = '';
+
+    if (scores.length > 0) {
+      const sSum = scores.reduce((a, b) => a + b, 0);
+      const ag = scores.filter(sc => sc >= 3).length;
+      const itemMean = sSum / scores.length;
+      const itemIcvi = ag / scores.length;
+
+      totalScoreSum += sSum;
+      totalScoreCount += scores.length;
+      icviValues.push(itemIcvi);
+
+      avgVal = Number(itemMean.toFixed(2));
+      icviVal = Number(itemIcvi.toFixed(2));
+      agreeLabel = `${ag}/${scores.length} (${Math.round(itemIcvi * 100)}%)`;
+    }
 
     const row = [
       idx + 1,
       toSentenceCase(stripLeadingNumber(item.source || '')),
       stripLeadingNumber((synItem && synItem.text) || ''),
-      avg,
-      agree
+      avgVal,
+      icviVal,
+      agreeLabel
     ];
 
     latestSubs.forEach(sub => {
@@ -3571,8 +3575,35 @@ async function exportExpertSummaryExcel() {
     return row;
   });
 
+  const overallAvgNum = totalScoreCount > 0 ? Number((totalScoreSum / totalScoreCount).toFixed(2)) : '';
+  const sCviAveNum = icviValues.length > 0
+    ? Number((icviValues.reduce((a, b) => a + b, 0) / icviValues.length).toFixed(2))
+    : '';
+
+  const metaRows = [
+    ['TỔNG HỢP ĐÁNH GIÁ HỘI ĐỒNG CHUYÊN GIA — BACK-PAQ-10', ''],
+    ['Số chuyên gia đã gửi phiếu', latestSubs.length],
+    ['Điểm trung bình chung', overallAvgNum !== '' ? overallAvgNum : '—'],
+    ['S-CVI/Ave', sCviAveNum !== '' ? sCviAveNum : '—'],
+    []
+  ];
+
+  const summaryRow = [
+    '',
+    '',
+    'TỔNG HỢP (Điểm TB chung & S-CVI/Ave)',
+    overallAvgNum,
+    sCviAveNum,
+    ''
+  ];
+
   const stamp = new Date().toISOString().slice(0, 10);
-  await writeExcelOrCsv(`TongHop_DanhGiaChuyenGia_BackPAQ10_${stamp}`, 'TongHopChuyenGia', [headerRow, ...dataRows], colWidths);
+  await writeExcelOrCsv(
+    `TongHop_DanhGiaChuyenGia_BackPAQ10_${stamp}`,
+    'TongHopChuyenGia',
+    [...metaRows, headerRow, ...dataRows, summaryRow],
+    colWidths
+  );
 }
 
 function exportJSON() {
