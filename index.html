@@ -9,7 +9,15 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script>
-    tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'] } } } };
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif']
+          }
+        }
+      }
+    };
   </script>
   <link rel="stylesheet" href="./styles.css" />
   <style>
@@ -98,6 +106,7 @@
 
   <!-- Không gian làm việc -->
   <div id="workspace-wrapper" class="hidden flex-1 flex flex-col">
+    <!-- Thanh tiêu đề -->
     <header class="no-print bg-white border-b border-sky-200 sticky top-0 z-30 shadow-sm">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2.5">
@@ -105,12 +114,11 @@
             id="sidebar-toggle-btn"
             type="button"
             onclick="toggleSidebar()"
-            title="Thu gọn / Mở rộng menu điều hướng"
-            aria-label="Thu gọn hoặc mở rộng menu điều hướng"
             aria-expanded="true"
+            title="Ẩn / Hiện menu điều hướng"
             class="w-9 h-9 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 flex items-center justify-center shrink-0 transition"
           >
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
@@ -127,7 +135,7 @@
         <div class="flex flex-wrap items-center gap-2">
           <div class="flex items-center gap-2 bg-sky-50 rounded-xl px-3 py-1.5 border border-sky-200">
             <div id="user-display-name" class="text-xs font-bold text-sky-950 leading-tight">—</div>
-            <button type="button" onclick="openProfileEditModal()" class="ml-1 px-2.5 py-1 text-xs font-semibold rounded-lg bg-white hover:bg-sky-100 text-sky-800 border border-sky-200 transition">
+            <button type="button" onclick="openProfileEditModal()" class="ml-1 px-2.5 py-1 text-xs font-semibold rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition">
               Sửa thông tin
             </button>
             <button type="button" onclick="handleLogout()" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition">
@@ -156,6 +164,11 @@
           <nav id="sidebar-tabs" class="flex flex-col gap-1"></nav>
         </div>
 
+        <div class="pt-3 border-t border-sky-100 space-y-2">
+          <div class="text-xs font-bold uppercase tracking-wider text-sky-600 px-2">Link mời</div>
+          <div id="sidebar-invite-links" class="flex flex-col gap-2"></div>
+        </div>
+
         <div class="pt-3 border-t border-sky-100 space-y-1.5">
           <div class="text-xs font-bold uppercase tracking-wider text-sky-600 px-2">Công cụ</div>
           <div id="sidebar-actions" class="flex flex-col gap-1.5"></div>
@@ -166,7 +179,7 @@
     </div>
   </div>
 
-  <!-- Modal Xuất dữ liệu (chỉ cho xuất: sao lưu JSON & xuất bảng tổng hợp Excel) -->
+  <!-- Modal Xuất dữ liệu (sao lưu JSON & xuất bảng tổng hợp Excel) -->
   <div id="export-modal" class="no-print fixed inset-0 z-50 hidden items-center justify-center bg-sky-950/40 backdrop-blur-sm p-4">
     <div class="bg-white rounded-2xl shadow-xl max-w-xl w-full overflow-hidden border border-sky-200">
       <div class="bg-sky-100 text-sky-950 border-b border-sky-200 px-5 py-4 flex items-center justify-between">
@@ -176,7 +189,7 @@
       <div class="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
         <div class="p-4 rounded-xl bg-sky-50/60 border border-sky-100 space-y-2.5">
           <h4 class="font-semibold text-sm text-sky-950">1. Sao lưu dữ liệu dự án (.json)</h4>
-          <button type="button" onclick="exportJSON()" class="px-3 py-2 text-xs font-semibold rounded-lg bg-sky-800 hover:bg-sky-900 text-white transition">
+          <button type="button" onclick="exportJSON()" class="px-3.5 py-2 text-xs font-semibold rounded-xl bg-sky-600 hover:bg-sky-700 text-white shadow-sm transition">
             Xuất toàn bộ dữ liệu dự án
           </button>
         </div>
@@ -184,18 +197,47 @@
         <div class="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2.5">
           <h4 class="font-semibold text-sm text-emerald-950">2. Xuất bảng tổng hợp Excel (.xlsx)</h4>
           <div class="flex flex-wrap gap-2">
-            <button type="button" onclick="exportCSV()" class="px-3 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition">
+            <button type="button" onclick="exportCSV()" class="px-3.5 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition">
               Tổng hợp Dịch xuôi
             </button>
-            <button type="button" onclick="exportBackSummaryExcel()" class="px-3 py-2 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-700 text-white transition">
+            <button type="button" onclick="exportBackSummaryExcel()" class="px-3.5 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition">
               Tổng hợp Dịch ngược
             </button>
-            <button type="button" onclick="exportExpertSummaryExcel()" class="px-3 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition">
+            <button type="button" onclick="exportExpertSummaryExcel()" class="px-3.5 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition">
               Tổng hợp Đánh giá chuyên gia
             </button>
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal Sửa Link mời -->
+  <div id="invite-link-modal" class="no-print fixed inset-0 z-50 hidden items-center justify-center bg-sky-950/40 backdrop-blur-sm p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full overflow-hidden border border-sky-200">
+      <div class="bg-sky-100 text-sky-950 border-b border-sky-200 px-5 py-4 flex items-center justify-between">
+        <h3 id="invite-link-modal-title" class="font-bold text-base">Cập nhật Link mời</h3>
+        <button type="button" onclick="closeModal('invite-link-modal')" class="text-sky-700 hover:text-sky-950 p-1 rounded-lg">✕</button>
+      </div>
+      <form id="invite-link-form" onsubmit="handleInviteLinkSubmit(event)" class="p-5 space-y-4">
+        <input id="invite-link-key" type="hidden" />
+        <div id="invite-link-error" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium"></div>
+        <div>
+          <label for="invite-link-url" class="block text-xs font-semibold text-sky-950 mb-1.5">Đường dẫn (URL)</label>
+          <input
+            id="invite-link-url"
+            type="url"
+            autocomplete="off"
+            placeholder="https://..."
+            class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-sky-200 focus:ring-2 focus:ring-sky-400 focus:border-sky-400 outline-none bg-white text-sky-950 font-mono"
+          />
+          <p class="text-[11px] text-slate-500 mt-1.5">Dán đường dẫn trang tương ứng để lưu chung cho Điều phối viên. Để trống nếu muốn xóa link.</p>
+        </div>
+        <div class="pt-3 border-t border-sky-100 flex justify-end gap-2">
+          <button type="button" onclick="closeModal('invite-link-modal')" class="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 transition">Hủy</button>
+          <button id="invite-link-submit-btn" type="submit" class="px-4 py-2 text-xs font-semibold rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white shadow-sm transition">Lưu link</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -210,11 +252,11 @@
     </div>
   </div>
 
-  <!-- Modal Xem lại các bản dịch đã gửi -->
+  <!-- Modal Xem danh sách bản dịch / phiếu đánh giá đã gửi -->
   <div id="submitted-preview-modal" class="no-print fixed inset-0 z-50 hidden items-center justify-center bg-sky-950/40 backdrop-blur-sm p-4">
     <div class="bg-white rounded-2xl shadow-xl max-w-5xl w-full overflow-hidden border border-sky-200 flex flex-col max-h-[90vh]">
       <div class="bg-sky-100 text-sky-950 border-b border-sky-200 px-5 py-4 flex items-center justify-between shrink-0">
-        <h3 id="submitted-preview-modal-title" class="font-bold text-base">Lịch sử các bản dịch xuôi đã gửi</h3>
+        <h3 id="submitted-preview-modal-title" class="font-bold text-base">Lịch sử bản đã gửi</h3>
         <button type="button" onclick="closeModal('submitted-preview-modal')" class="text-sky-700 hover:text-sky-950 p-1 rounded-lg">✕</button>
       </div>
       <div id="submitted-preview-modal-body" class="p-6 overflow-y-auto flex-1 bg-sky-50/40"></div>
@@ -228,39 +270,39 @@
         <h3 class="font-bold text-base">Thông tin tài khoản</h3>
         <button type="button" onclick="closeModal('account-view-modal')" class="text-sky-700 hover:text-sky-950 p-1 rounded-lg">✕</button>
       </div>
-      <div class="p-5 space-y-3.5 text-sm">
-        <div>
-          <div class="text-xs font-semibold text-slate-500 mb-1">Họ và tên</div>
-          <div id="view-acc-name" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-sky-950 font-semibold">—</div>
+      <div class="p-5 space-y-3 text-sm">
+        <div class="flex justify-between gap-3 py-1.5 border-b border-sky-100">
+          <span class="text-xs font-semibold text-slate-500 shrink-0">Họ và tên</span>
+          <span id="view-acc-name" class="font-bold text-sky-950 text-right">—</span>
         </div>
-        <div>
-          <div class="text-xs font-semibold text-slate-500 mb-1">Lần truy cập gần nhất</div>
-          <div id="view-acc-last-access" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-sky-950">—</div>
+        <div class="flex justify-between gap-3 py-1.5 border-b border-sky-100">
+          <span class="text-xs font-semibold text-slate-500 shrink-0">Lần truy cập gần nhất</span>
+          <span id="view-acc-last-access" class="text-slate-800 text-right">—</span>
         </div>
-        <div>
-          <div class="text-xs font-semibold text-slate-500 mb-1">Học hàm / Học vị</div>
-          <div id="view-acc-degree" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-sky-950">—</div>
+        <div class="flex justify-between gap-3 py-1.5 border-b border-sky-100">
+          <span class="text-xs font-semibold text-slate-500 shrink-0">Học hàm / Học vị</span>
+          <span id="view-acc-degree" class="text-slate-800 text-right">—</span>
         </div>
-        <div>
-          <div class="text-xs font-semibold text-slate-500 mb-1">Chuyên ngành</div>
-          <div id="view-acc-specialty" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-sky-950">—</div>
+        <div class="flex justify-between gap-3 py-1.5 border-b border-sky-100">
+          <span class="text-xs font-semibold text-slate-500 shrink-0">Chuyên ngành</span>
+          <span id="view-acc-specialty" class="text-slate-800 text-right">—</span>
         </div>
-        <div>
-          <div class="text-xs font-semibold text-slate-500 mb-1">Đơn vị công tác</div>
-          <div id="view-acc-org" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-sky-950">—</div>
+        <div class="flex justify-between gap-3 py-1.5 border-b border-sky-100">
+          <span class="text-xs font-semibold text-slate-500 shrink-0">Đơn vị công tác</span>
+          <span id="view-acc-org" class="text-slate-800 text-right">—</span>
         </div>
-        <div>
-          <div class="text-xs font-semibold text-slate-500 mb-1">Email Google</div>
-          <div id="view-acc-email" class="px-3 py-2 font-mono text-xs rounded-xl border border-slate-200 bg-slate-50 text-slate-700 break-all">—</div>
+        <div class="flex justify-between gap-3 py-1.5">
+          <span class="text-xs font-semibold text-slate-500 shrink-0">Email Google</span>
+          <span id="view-acc-email" class="font-mono text-xs text-sky-800 text-right break-all">—</span>
         </div>
         <div class="pt-3 border-t border-sky-100 flex justify-end">
-          <button type="button" onclick="closeModal('account-view-modal')" class="px-4 py-2 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-600 text-white transition">Đóng</button>
+          <button type="button" onclick="closeModal('account-view-modal')" class="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 transition">Đóng</button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Modal Chỉnh sửa thông tin cá nhân của Điều phối viên -->
+  <!-- Modal Chỉnh sửa thông tin cá nhân Điều phối viên -->
   <div id="profile-edit-modal" class="no-print fixed inset-0 z-50 hidden items-center justify-center bg-sky-950/40 backdrop-blur-sm p-4">
     <div class="bg-white rounded-2xl shadow-xl max-w-md w-full overflow-hidden border border-sky-200">
       <div class="bg-sky-100 text-sky-950 border-b border-sky-200 px-5 py-4 flex items-center justify-between">
@@ -326,8 +368,8 @@
         </div>
 
         <div class="pt-3 border-t border-sky-100 flex justify-end gap-2">
-          <button type="button" onclick="closeModal('profile-edit-modal')" class="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700">Hủy</button>
-          <button id="edit-profile-submit-btn" type="submit" class="px-4 py-2 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-600 disabled:opacity-60 text-white transition">Lưu thông tin</button>
+          <button type="button" onclick="closeModal('profile-edit-modal')" class="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 transition">Hủy</button>
+          <button id="edit-profile-submit-btn" type="submit" class="px-4 py-2 text-xs font-semibold rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white shadow-sm transition">Lưu thông tin</button>
         </div>
       </form>
     </div>
@@ -341,8 +383,8 @@
         <p id="confirm-message" class="text-sm text-slate-600 leading-relaxed whitespace-pre-line break-words"></p>
       </div>
       <div class="px-5 py-3 bg-sky-50/60 border-t border-sky-100 flex justify-end gap-2">
-        <button type="button" onclick="closeModal('confirm-modal')" class="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700">Hủy bỏ</button>
-        <button type="button" id="confirm-ok-btn" class="px-4 py-2 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-600 text-white">Đồng ý</button>
+        <button type="button" onclick="closeModal('confirm-modal')" class="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 transition">Hủy bỏ</button>
+        <button type="button" id="confirm-ok-btn" class="px-4 py-2 text-xs font-semibold rounded-xl bg-sky-600 hover:bg-sky-700 text-white shadow-sm transition">Đồng ý</button>
       </div>
     </div>
   </div>
