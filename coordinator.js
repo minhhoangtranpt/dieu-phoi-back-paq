@@ -210,6 +210,149 @@ function getSynthesisVersionDoc(versionId) {
 }
 
 // ============================================================================
+// 3. TIỆN ÍCH CHUNG
+// ============================================================================
+function isAllowedCoordinatorEmail(email) {
+  return ALLOWED_COORDINATOR_EMAILS.includes(String(email || '').trim().toLowerCase());
+}
+
+function getUserEmail(user) {
+  if (!user) return '';
+  if (user.email) return String(user.email).trim().toLowerCase();
+  if (Array.isArray(user.providerData)) {
+    const withEmail = user.providerData.find(p => p && p.email);
+    if (withEmail) return String(withEmail.email).trim().toLowerCase();
+  }
+  return '';
+}
+
+function sortAccountsList(list) {
+  return [...(list || [])].sort((a, b) => {
+    const ra = isAllowedCoordinatorEmail(a.email) ? 0 : 1;
+    const rb = isAllowedCoordinatorEmail(b.email) ? 0 : 1;
+    if (ra !== rb) return ra - rb;
+    return String(a.name || a.email || '').localeCompare(String(b.name || b.email || ''), 'vi');
+  });
+}
+
+function getOrderedItemIds() {
+  return Object.values(state.items)
+    .filter(i => i.id !== 'ATTRIBUTION')
+    .sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999))
+    .map(i => i.id);
+}
+
+function stripLeadingNumber(text) {
+  return String(text || '').replace(/^\s*\d+\.\s*/, '');
+}
+
+function toSentenceCase(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  const lower = clean.toLowerCase();
+  return lower.replace(/\p{L}/u, (ch) => ch.toUpperCase());
+}
+
+function getDegreeAbbreviation(degree) {
+  const raw = String(degree || '').trim();
+  if (!raw) return '';
+  const match = raw.match(/\(([^)]+)\)/);
+  const abbr = (match ? match[1] : raw).trim();
+  if (!abbr) return '';
+  return abbr.endsWith('.') ? abbr : `${abbr}.`;
+}
+
+function formatFullNameWithDegree(name, degree = '') {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return '';
+  const abbr = getDegreeAbbreviation(degree);
+  if (!abbr) return cleanName;
+  if (cleanName.toLowerCase().startsWith(abbr.toLowerCase())) return cleanName;
+  return `${abbr} ${cleanName}`;
+}
+
+function getSubmissionDisplayName(sub) {
+  if (!sub) return 'Người tham gia';
+  const baseName = String(sub.submittedBy || '').trim();
+  let degree = sub.submittedByDegree || '';
+  if (!degree) {
+    const emailLower = String(sub.submittedByEmail || '').trim().toLowerCase();
+    const matchedAcc = state.accounts.find(a =>
+      (sub.translatorKey && a.id === sub.translatorKey) ||
+      (sub.expertKey && a.id === sub.expertKey) ||
+      (emailLower && String(a.email || '').trim().toLowerCase() === emailLower)
+    );
+    if (matchedAcc && matchedAcc.degree) {
+      degree = matchedAcc.degree;
+    }
+  }
+  return formatFullNameWithDegree(baseName, degree) || sub.submittedByEmail || 'Người tham gia';
+}
+
+function getTimestampMs(val) {
+  if (!val) return 0;
+  try {
+    if (typeof val.toDate === 'function') return val.toDate().getTime();
+    if (typeof val === 'object' && typeof val.seconds === 'number') return val.seconds * 1000;
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? 0 : d.getTime();
+  } catch (_) {
+    return 0;
+  }
+}
+
+function formatSavedTime(val) {
+  const ms = getTimestampMs(val);
+  if (!ms) return '';
+  try {
+    return new Date(ms).toLocaleString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric'
+    });
+  } catch (_) {
+    return '';
+  }
+}
+
+function getRubricItem(score) {
+  return EXPERT_SCORE_RUBRIC.find(r => r.score === Number(score)) || null;
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+function escapeAttr(str) {
+  return String(str || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+}
+
+function showToast(message, type = 'info') {
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+  const colors = {
+    success: 'bg-emerald-600 text-white',
+    error: 'bg-rose-600 text-white',
+    info: 'bg-sky-700 text-white'
+  };
+  const toast = document.createElement('div');
+  toast.className = `pointer-events-auto px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium transition-all duration-300 max-w-md ${colors[type] || colors.info}`;
+  toast.textContent = message;
+  container.appendChild(toast);
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    setTimeout(() => toast.remove(), 300);
+  }, 4800);
+}
+
+// ============================================================================
 // 4. QUẢN LÝ MÀN HÌNH, ĐĂNG NHẬP GOOGLE & ĐỒNG BỘ FIRESTORE
 // ============================================================================
 function hideLoadingScreen() {
@@ -391,7 +534,10 @@ function initCoordinatorAuth() {
         await resolveCoordinatorUserProfile(user);
       } catch (err) {
         console.error('Lỗi tải hồ sơ Điều phối viên:', err);
-        showLoginScreen('Không thể đọc dữ liệu phân quyền từ hệ thống. Vui lòng kiểm tra kết nối và thử lại.');
+        const msg = err && err.code === 'permission-denied'
+          ? 'Tài khoản chưa có quyền đọc/ghi dữ liệu trên Firestore Rules.'
+          : 'Không thể đọc dữ liệu phân quyền từ hệ thống. Vui lòng kiểm tra kết nối và thử lại.';
+        showLoginScreen(msg);
       }
     });
   } catch (err) {
@@ -436,11 +582,13 @@ async function resolveCoordinatorUserProfile(user) {
   } else {
     matched.role = 'coordinator';
     matched.authUid = user.uid;
+    matched.email = emailLower;
     matched.profileCompleted = true;
     matched.lastAccessAt = nowIso;
     await setDoc(getAccountDoc(matched.id), {
       role: 'coordinator',
       authUid: user.uid,
+      email: emailLower,
       profileCompleted: true,
       lastAccessAt: nowIso
     }, { merge: true });
