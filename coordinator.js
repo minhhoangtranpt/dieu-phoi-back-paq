@@ -2179,7 +2179,7 @@ function renderSynthesisTab() {
           `}
         </div>
 
-        <div class="flex items-center gap-2 flex-wrap">
+        <div class="flex items-center gap-2 flex-wrap ml-auto">
           ${isEditMode ? `
             <button
               type="button"
@@ -2197,16 +2197,6 @@ function renderSynthesisTab() {
               Hoàn tất chỉnh sửa
             </button>
           ` : `
-            <button
-              type="button"
-              onclick="scrollToSynthesisHistory()"
-              class="px-3.5 py-2 text-sm font-semibold rounded-xl border border-sky-200 bg-white hover:bg-sky-50 text-sky-900 shadow-sm transition"
-            >
-              Lịch sử phiên bản (${state.synthesisVersions.length})
-            </button>
-            <button type="button" onclick="exportSynthesisExcel()" class="px-3.5 py-2 text-sm font-semibold rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 shadow-sm transition">
-              Xuất Excel
-            </button>
             <button
               type="button"
               onclick="setSynthesisMode('edit')"
