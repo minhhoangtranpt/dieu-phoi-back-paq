@@ -654,8 +654,6 @@ async function handleLogout() {
 }
 
 // ============================================================================
-// 5. CHỈNH SỬA THÔNG TIN CÁ NHÂN ĐIỀU PHỐI VIÊN & XEM THÔNG TIN TÀI KHOẢN
-// ============================================================================
 // 6B. LOGIC BẢN DỊCH XUÔI TỔNG HỢP (TỰ SỬA THỦ CÔNG & ĐƯA SANG TRANG CHUYÊN GIA)
 // ============================================================================
 function getSavedSynthesisEntry(itemId) {
@@ -1102,6 +1100,33 @@ function renderCoordinatorPage() {
   } else if (state.activeTab === 'accounts') main.innerHTML = renderAccountsTab();
 }
 
+// ============================================================================
+// 5. CHỈNH SỬA THÔNG TIN CÁ NHÂN ĐIỀU PHỐI VIÊN & XEM THÔNG TIN TÀI KHOẢN
+// ============================================================================
+function openProfileEditModal() {
+  if (!state.currentUser) return;
+  const nameEl = document.getElementById('edit-profile-name');
+  const degreeEl = document.getElementById('edit-profile-degree');
+  const specEl = document.getElementById('edit-profile-specialty');
+  const orgEl = document.getElementById('edit-profile-org');
+  const emailEl = document.getElementById('edit-profile-email');
+  const errEl = document.getElementById('edit-profile-error');
+  const btnEl = document.getElementById('edit-profile-submit-btn');
+
+  if (nameEl) nameEl.value = state.currentUser.name || '';
+  if (degreeEl) degreeEl.value = state.currentUser.degree || '';
+  if (specEl) specEl.value = state.currentUser.specialty || '';
+  if (orgEl) orgEl.value = state.currentUser.org || '';
+  if (emailEl) emailEl.value = getUserEmail(fbUser) || state.currentUser.email || '';
+  if (errEl) errEl.classList.add('hidden');
+  if (btnEl) {
+    btnEl.disabled = false;
+    btnEl.textContent = 'Lưu thông tin';
+  }
+  openModal('profile-edit-modal');
+  if (nameEl) setTimeout(() => nameEl.focus(), 50);
+}
+
 async function handleProfileEditSubmit(e) {
   if (e && typeof e.preventDefault === 'function') e.preventDefault();
   if (!state.currentUser || !isCloudReady()) {
@@ -1262,60 +1287,6 @@ function matchesSubmissionFilter(sub, filterKey) {
     );
   }
   return false;
-}
-
-// ============================================================================
-// 7. RENDER GIAO DIỆN ĐIỀU PHỐI VIÊN (3 TAB + SIDEBAR)
-// ============================================================================
-function setActiveTab(tab) {
-  if (!COORDINATOR_TABS.includes(tab)) return;
-  state.activeTab = tab;
-  renderCoordinatorPage();
-}
-
-function switchSubmissionsTabFilter(filterKey) {
-  submissionsTabFilterKey = filterKey || 'ALL';
-  renderCoordinatorPage();
-}
-
-function renderCoordinatorPage() {
-  if (!state.currentUser) return;
-
-  const tabsEl = document.getElementById('sidebar-tabs');
-  if (tabsEl) {
-    tabsEl.innerHTML = COORDINATOR_TABS.map(t => {
-      const active = state.activeTab === t;
-      return `
-        <button type="button" onclick="setActiveTab('${t}')" class="w-full text-left px-3 py-2 text-sm font-semibold rounded-xl transition ${
-          active ? 'bg-sky-500 text-white shadow-sm' : 'text-sky-900 hover:bg-sky-50'
-        }">
-          ${TAB_META[t].label}
-        </button>
-      `;
-    }).join('');
-  }
-
-  const actionsEl = document.getElementById('sidebar-actions');
-  if (actionsEl) {
-    actionsEl.innerHTML = `
-      <button type="button" onclick="openOriginalPreviewModal()" class="w-full text-left px-3 py-2 text-xs font-semibold rounded-xl border border-sky-200 bg-sky-50/60 hover:bg-sky-100 text-sky-900 transition">
-        Xem bản gốc (EN)
-      </button>
-      <button type="button" onclick="openSubmittedModal('ALL')" class="w-full text-left px-3 py-2 text-xs font-semibold rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900 transition">
-        Xem các bản đã gửi (${state.forwardSubmissions.length})
-      </button>
-      <button type="button" onclick="openExportModal()" class="w-full text-left px-3 py-2 text-xs font-semibold rounded-xl border border-sky-200 bg-white hover:bg-sky-50 text-sky-900 transition">
-        Xuất dữ liệu
-      </button>
-    `;
-  }
-
-  const main = document.getElementById('app-content');
-  if (!main) return;
-
-  if (state.activeTab === 'overview') main.innerHTML = renderOverviewTab();
-  else if (state.activeTab === 'submissions') main.innerHTML = renderSubmissionsTab();
-  else if (state.activeTab === 'accounts') main.innerHTML = renderAccountsTab();
 }
 
 function renderOverviewTab() {
