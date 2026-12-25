@@ -1006,7 +1006,7 @@ function renderSidebarInviteLinks() {
             <button
               type="button"
               onclick="openInviteLinkModal('${item.key}')"
-              class="w-full text-left px-2.5 py-1.5 text-xs font-semibold rounded-lg transition ${BTN.editCompact}"
+              class="w-full text-center px-2.5 py-1.5 text-xs font-semibold rounded-lg transition ${BTN.editCompact}"
             >
               Sửa
             </button>
@@ -3513,6 +3513,69 @@ async function exportCSV() {
       synNote
     ];
     latestSubs.forEach(sub => {
+      const snap = (sub.snapshot && sub.snapshot[id]) || {};
+      row.push(stripLeadingNumber(snap.text || ''), snap.note || '');
+    });
+    return row;
+  });
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  await writeExcelOrCsv(
+    `TongHop_DichXuoi_BackPAQ10_${stamp}`,
+    'TongHopDichXuoi',
+    [headerRow, ...dataRows],
+    colWidths
+  );
+}
+
+function getLatestBackSubPerTranslator() {
+  const subs = getNonCoordinatorBackSubmissions();
+  const latestMap = new Map();
+  subs.forEach(s => {
+    const key = String(s.submittedByEmail || '').trim().toLowerCase() || s.translatorKey || s.id;
+    if (!latestMap.has(key)) latestMap.set(key, s);
+  });
+  return Array.from(latestMap.values());
+}
+
+// Xuất Excel tổng hợp Dịch ngược (đối chiếu Tiếng Anh gốc — Tiếng Việt tổng hợp — Tiếng Anh dịch ngược)
+async function exportBackSummaryExcel() {
+  const orderedIds = getOrderedItemIds();
+  const latestSubs = getLatestBackSubPerTranslator();
+
+  const headerRow = ['STT', 'TIẾNG ANH GỐC', 'TIẾNG VIỆT (TỔNG HỢP)'];
+  const colWidths = [8, 44, 44];
+
+  latestSubs.forEach((sub, i) => {
+    const label = getSubmissionDisplayName(sub, `Người dịch ngược ${i + 1}`);
+    headerRow.push(`DỊCH NGƯỢC (EN) - ${label}`, `GHI CHÚ - ${label}`);
+    colWidths.push(42, 26);
+  });
+
+  const dataRows = orderedIds.map((id, idx) => {
+    const item = state.items[id] || {};
+    const synItem = (state.synthesisDoc && state.synthesisDoc.publishedToBackItems && state.synthesisDoc.publishedToBackItems[id]) || getSavedSynthesisEntry(id);
+    const row = [
+      idx + 1,
+      toSentenceCase(stripLeadingNumber(item.source || '')),
+      stripLeadingNumber((synItem && synItem.text) || '')
+    ];
+    latestSubs.forEach(sub => {
+      const snap = (sub.snapshot && sub.snapshot[id]) || {};
+      row.push(stripLeadingNumber(snap.text || ''), snap.note || '');
+    });
+    return row;
+  });
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  await writeExcelOrCsv(
+    `TongHop_DichNguoc_BackPAQ10_${stamp}`,
+    'TongHopDichNguoc',
+    [headerRow, ...dataRows],
+    colWidths
+  );
+}
+
 // Xuất Excel tổng hợp Đánh giá chuyên gia (kèm Điểm TB từng mục, I-CVI và S-CVI/Ave)
 async function exportExpertSummaryExcel() {
   const orderedIds = getOrderedItemIds();
