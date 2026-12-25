@@ -154,6 +154,7 @@ const state = {
   backSubTab: 'overview',
   expertSubTab: 'overview',
   sidebarCollapsed: readInitialSidebarCollapsed(),
+  synthesisMode: 'view', // 'view' (chỉ đọc) | 'edit' (chỉnh sửa)
   synthesisFilter: 'ALL',
   accounts: [],
   items: createEmptyItemsMap(),
@@ -688,6 +689,9 @@ function startRealtimeListeners() {
 
       snap.forEach(d => {
         const rec = { id: d.id, ...d.data() };
+        // Không tính các bản gửi từ 2 tài khoản Điều phối viên vào vai trò khác
+        if (isAllowedCoordinatorEmail(rec.submittedByEmail)) return;
+
         const rk = String(rec.roleKey || '').trim().toLowerCase();
         if (rk === 'back') {
           backList.push(rec);
@@ -744,6 +748,7 @@ function smartRefreshCoordinatorUI() {
   const isTypingInSynthesis =
     state.activeTab === 'forward' &&
     state.forwardSubTab === 'synthesis' &&
+    state.synthesisMode === 'edit' &&
     activeEl &&
     (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT');
 
@@ -795,8 +800,28 @@ function setActiveTab(tab) {
   if (!COORDINATOR_TABS.includes(tab)) return;
   if (state.activeTab === 'forward' && state.forwardSubTab === 'synthesis' && tab !== 'forward') {
     flushAutoSaveSynthesis();
+    state.synthesisMode = 'view';
   }
   state.activeTab = tab;
+  renderCoordinatorPage();
+}
+
+function setForwardSubTab(subTab) {
+  if (state.forwardSubTab === 'synthesis' && subTab !== 'synthesis') {
+    flushAutoSaveSynthesis();
+    state.synthesisMode = 'view';
+  }
+  state.activeTab = 'forward';
+  state.forwardSubTab = subTab || 'overview';
+  renderCoordinatorPage();
+}
+
+async function setSynthesisMode(mode) {
+  const nextMode = mode === 'edit' ? 'edit' : 'view';
+  if (state.synthesisMode === 'edit' && nextMode === 'view') {
+    await flushAutoSaveSynthesis();
+  }
+  state.synthesisMode = nextMode;
   renderCoordinatorPage();
 }
 
@@ -882,7 +907,7 @@ function renderCoordinatorPage() {
 
   if (state.activeTab === 'forward') {
     main.innerHTML = renderForwardSection();
-    if (state.forwardSubTab === 'synthesis') {
+    if (state.forwardSubTab === 'synthesis' && state.synthesisMode === 'edit') {
       requestAnimationFrame(() => {
         document.querySelectorAll('#app-content textarea[data-bind-synthesis]').forEach(autoResizeTextarea);
       });
@@ -1637,8 +1662,9 @@ function renderForwardSection() {
 
 function renderOverviewTab() {
   const translators = state.accounts.filter(acc => {
+    if (isAllowedCoordinatorEmail(acc.email)) return false;
     const hasActivity = getTranslatorDraftProgress(acc).hasDraft || getSubmissionsForAccount(acc).length > 0;
-    const isForwardRole = !isAllowedCoordinatorEmail(acc.email) && (!acc.role || acc.role === 'forward' || acc.role === 't1' || acc.role === 't2');
+    const isForwardRole = !acc.role || acc.role === 'forward' || acc.role === 't1' || acc.role === 't2';
     return hasActivity || isForwardRole;
   });
   const submittedTranslatorCount = translators.filter(a => getSubmissionsForAccount(a).length > 0).length;
@@ -1764,6 +1790,7 @@ function renderSynthesisTab() {
   const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
   const unfinishedCount = total - completed;
   const translators = getUniqueSubmittedTranslators();
+  const isEditMode = state.synthesisMode === 'edit';
 
   const isPublished = Boolean(state.synthesisDoc && state.synthesisDoc.publishedToExpert);
   const publishedTime = isPublished && state.synthesisDoc.publishedAt
@@ -1796,7 +1823,28 @@ function renderSynthesisTab() {
       ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-50 text-amber-800 border border-amber-200">Có sửa chưa cập nhật Dịch ngược</span>`
       : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold rounded-full bg-sky-50 text-sky-800 border border-sky-200">✓ Đã đưa sang Dịch ngược (${publishedToBackTime})</span>`);
 
-  const rowsHtml = filteredIds.map(id => {
+  // Bảng ở chế độ CHỈ XEM (4 cột gọn gàng, chỉ đọc)
+  const viewRowsHtml = filteredIds.map(id => {
+    const item = state.items[id] || {};
+    const stt = orderedIds.indexOf(id) + 1;
+    const viVal = String(getSynthesisFieldValue(id, 'text') || '').trim();
+    const noteVal = String(getSynthesisFieldValue(id, 'note') || '').trim();
+    const isDone = viVal.length > 0;
+
+    return `
+      <tr class="border-b border-sky-200 hover:bg-sky-50/30 transition">
+        <td class="border-r border-sky-200 px-2 py-2.5 text-center align-middle w-14 bg-sky-50/40 select-none">
+          <span class="text-xs font-bold ${isDone ? 'text-emerald-700' : 'text-slate-500'}">${stt}</span>
+        </td>
+        <td class="border-r border-sky-200 px-3.5 py-2.5 text-left align-middle w-[35%] bg-sky-50/20 text-sm sm:text-base leading-relaxed text-sky-950 whitespace-pre-wrap">${escapeHtml(toSentenceCase(stripLeadingNumber(item.source || '')))}</td>
+        <td class="border-r border-sky-200 px-3.5 py-2.5 text-left align-middle w-[40%] bg-white text-sm sm:text-base leading-relaxed text-sky-950 font-medium whitespace-pre-wrap">${viVal ? escapeHtml(viVal) : '<span class="text-slate-400 font-normal">—</span>'}</td>
+        <td class="px-3.5 py-2.5 text-left align-middle bg-white text-sm sm:text-base leading-relaxed text-slate-700 whitespace-pre-wrap">${noteVal ? escapeHtml(noteVal) : '<span class="text-slate-400">—</span>'}</td>
+      </tr>
+    `;
+  }).join('');
+
+  // Bảng ở chế độ CHỈNH SỬA (5 cột kèm bản dịch tham khảo & ô nhập liệu tự động lưu)
+  const editRowsHtml = !isEditMode ? '' : filteredIds.map(id => {
     const item = state.items[id] || {};
     const stt = orderedIds.indexOf(id) + 1;
     const viVal = getSynthesisFieldValue(id, 'text');
@@ -1874,32 +1922,72 @@ function renderSynthesisTab() {
           <span id="synthesis-progress-badge" class="px-2.5 py-0.5 text-sm font-bold rounded-full bg-sky-100 text-sky-800 border border-sky-200">
             ${completed}/${total} (${percent}%)
           </span>
-          <span id="synthesis-auto-save-status" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
-            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-            <span>Đã tự động lưu</span>
-          </span>
-          ${publishStatusBadge}
-          ${publishBackStatusBadge}
+
+          <!-- Bộ chuyển đổi rõ ràng giữa chế độ Xem và Chỉnh sửa -->
+          <div class="inline-flex items-center rounded-xl border border-sky-200 bg-sky-50/80 p-0.5">
+            <button
+              type="button"
+              onclick="setSynthesisMode('view')"
+              class="px-3 py-1 text-xs font-bold rounded-lg transition ${
+                !isEditMode
+                  ? 'bg-sky-500 text-white shadow-sm'
+                  : 'text-sky-900 hover:bg-sky-100'
+              }"
+            >
+              Xem
+            </button>
+            <button
+              type="button"
+              onclick="setSynthesisMode('edit')"
+              class="px-3 py-1 text-xs font-bold rounded-lg transition ${
+                isEditMode
+                  ? 'bg-amber-500 text-white shadow-sm'
+                  : 'text-sky-900 hover:bg-sky-100'
+              }"
+            >
+              Chỉnh sửa
+            </button>
+          </div>
+
+          ${isEditMode ? `
+            <span id="synthesis-auto-save-status" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+              <span>Đã tự động lưu</span>
+            </span>
+          ` : `
+            ${publishStatusBadge}
+            ${publishBackStatusBadge}
+          `}
         </div>
 
         <div class="flex items-center gap-2 flex-wrap">
-          <button type="button" onclick="exportSynthesisExcel()" class="px-3.5 py-2 text-sm font-semibold rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 shadow-sm transition">
-            Xuất Excel
-          </button>
-          <button
-            type="button"
-            onclick="confirmPublishSynthesisToBack()"
-            class="px-4 py-2 text-sm font-bold rounded-xl bg-sky-600 hover:bg-sky-700 text-white shadow-sm transition"
-          >
-            ${isPublishedToBack ? 'Cập nhật sang trang Dịch ngược' : 'Đưa sang trang Dịch ngược'}
-          </button>
-          <button
-            type="button"
-            onclick="confirmPublishSynthesisToExpert()"
-            class="px-4 py-2 text-sm font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition"
-          >
-            ${isPublished ? 'Cập nhật sang trang Chuyên gia' : 'Đưa sang trang Chuyên gia'}
-          </button>
+          ${isEditMode ? `
+            <button
+              type="button"
+              onclick="setSynthesisMode('view')"
+              class="px-4 py-2 text-sm font-bold rounded-xl bg-sky-500 hover:bg-sky-600 text-white shadow-sm transition"
+            >
+              Hoàn tất chỉnh sửa
+            </button>
+          ` : `
+            <button type="button" onclick="exportSynthesisExcel()" class="px-3.5 py-2 text-sm font-semibold rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 shadow-sm transition">
+              Xuất Excel
+            </button>
+            <button
+              type="button"
+              onclick="confirmPublishSynthesisToBack()"
+              class="px-4 py-2 text-sm font-bold rounded-xl bg-sky-600 hover:bg-sky-700 text-white shadow-sm transition"
+            >
+              ${isPublishedToBack ? 'Cập nhật sang trang Dịch ngược' : 'Đưa sang trang Dịch ngược'}
+            </button>
+            <button
+              type="button"
+              onclick="confirmPublishSynthesisToExpert()"
+              class="px-4 py-2 text-sm font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition"
+            >
+              ${isPublished ? 'Cập nhật sang trang Chuyên gia' : 'Đưa sang trang Chuyên gia'}
+            </button>
+          `}
         </div>
       </div>
 
@@ -1921,7 +2009,7 @@ function renderSynthesisTab() {
           </button>
         </div>
 
-        ${translators.length > 0 ? `
+        ${isEditMode && translators.length > 0 ? `
           <div class="flex flex-wrap items-center gap-2">
             <select id="syn-prefill-select" class="px-3 py-1.5 text-xs font-medium rounded-xl border border-sky-200 bg-white text-sky-950 focus:ring-2 focus:ring-sky-400 outline-none">
               <option value="">-- Nạp nhanh từ bản đã gửi --</option>
@@ -1938,12 +2026,12 @@ function renderSynthesisTab() {
         <div class="bg-white rounded-2xl p-8 text-center text-base text-slate-500 border border-sky-200 shadow-sm">
           Không có mục nào khớp với bộ lọc hiện tại.
         </div>
-      ` : `
-        <div class="bg-white rounded-2xl border border-sky-200 shadow-sm overflow-hidden">
+      ` : (isEditMode ? `
+        <div class="bg-white rounded-2xl border border-amber-300 shadow-sm overflow-hidden">
           <div class="overflow-x-auto">
             <table class="w-full border-collapse table-fixed min-w-[880px]">
               <thead>
-                <tr class="bg-sky-100/80 text-sky-950 border-b border-sky-200 text-xs sm:text-sm uppercase tracking-wider font-bold">
+                <tr class="bg-amber-50 text-sky-950 border-b border-amber-200 text-xs sm:text-sm uppercase tracking-wider font-bold">
                   <th class="border-r border-sky-200 px-2 py-3 text-center align-middle w-14">STT</th>
                   <th class="border-r border-sky-200 px-3 py-3 text-left align-middle w-[24%]">TIẾNG ANH</th>
                   <th class="border-r border-sky-200 px-3 py-3 text-left align-middle w-[27%]">BẢN DỊCH ĐÃ GỬI</th>
@@ -1952,12 +2040,30 @@ function renderSynthesisTab() {
                 </tr>
               </thead>
               <tbody>
-                ${rowsHtml}
+                ${editRowsHtml}
               </tbody>
             </table>
           </div>
         </div>
-      `}
+      ` : `
+        <div class="bg-white rounded-2xl border border-sky-200 shadow-sm overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full border-collapse table-fixed min-w-[780px]">
+              <thead>
+                <tr class="bg-sky-100/80 text-sky-950 border-b border-sky-200 text-xs sm:text-sm uppercase tracking-wider font-bold">
+                  <th class="border-r border-sky-200 px-2 py-3 text-center align-middle w-14">STT</th>
+                  <th class="border-r border-sky-200 px-3.5 py-3 text-left align-middle w-[35%]">TIẾNG ANH</th>
+                  <th class="border-r border-sky-200 px-3.5 py-3 text-left align-middle w-[40%]">TIẾNG VIỆT (TỔNG HỢP)</th>
+                  <th class="px-3.5 py-3 text-left align-middle">GHI CHÚ</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${viewRowsHtml}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `)}
     </div>
   `;
 }
@@ -2009,6 +2115,7 @@ function renderBackOverviewTab() {
     : '';
 
   const backTranslators = state.accounts.filter(acc => {
+    if (isAllowedCoordinatorEmail(acc.email)) return false;
     const hasActivity = getBackDraftProgress(acc).hasDraft || getBackSubmissionsForAccount(acc).length > 0;
     const isBackRole = acc.role === 'back' || acc.role === 'bt1' || acc.role === 'bt2';
     return hasActivity || isBackRole;
@@ -2191,6 +2298,7 @@ function renderExpertOverviewTab() {
     : '';
 
   const expertAccounts = state.accounts.filter(acc => {
+    if (isAllowedCoordinatorEmail(acc.email)) return false;
     const hasActivity = getExpertDraftProgress(acc).hasDraft || getExpertSubmissionsForAccount(acc).length > 0;
     return hasActivity || acc.role === 'expert';
   });
@@ -2440,7 +2548,7 @@ function renderAccountsTab() {
                   <th class="border-r border-sky-200 px-4 py-3 align-middle">Họ và tên</th>
                   <th class="border-r border-sky-200 px-4 py-3 align-middle">Email Google</th>
                   <th class="border-r border-sky-200 px-4 py-3 align-middle">Lần truy cập gần nhất</th>
-                  <th class="px-4 py-3 text-right align-middle">Thao tác</th>
+                  <th class="px-4 py-3 text-center align-middle">Thao tác</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-sky-200 text-sm">
@@ -2458,7 +2566,7 @@ function renderAccountsTab() {
                       <td class="border-r border-sky-200 px-4 py-3 align-middle text-xs sm:text-sm ${lastAccessMs ? 'text-sky-900 font-medium' : 'text-slate-400'}">
                         ${escapeHtml(lastAccessText)}
                       </td>
-                      <td class="px-4 py-3 align-middle text-right whitespace-nowrap">
+                      <td class="px-4 py-3 align-middle text-center whitespace-nowrap">
                         <button type="button" onclick="openAccountViewModal('${escapeAttr(acc.id)}')" class="px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs font-semibold transition">
                           Xem thông tin
                         </button>
@@ -3297,6 +3405,7 @@ Object.assign(window, {
   setForwardSubTab,
   setBackSubTab,
   setExpertSubTab,
+  setSynthesisMode,
   openProfileEditModal,
   handleProfileEditSubmit,
   openAccountViewModal,
