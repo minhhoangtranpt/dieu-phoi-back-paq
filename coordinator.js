@@ -833,7 +833,7 @@ async function handleLogout() {
 function setActiveTab(tab) {
   if (!COORDINATOR_TABS.includes(tab)) return;
   if (state.activeTab === 'forward' && state.forwardSubTab === 'synthesis' && tab !== 'forward') {
-    flushAutoSaveSynthesis();
+    state.synthesisLocalDrafts = {};
     state.synthesisMode = 'view';
   }
   state.activeTab = tab;
@@ -842,7 +842,7 @@ function setActiveTab(tab) {
 
 function setForwardSubTab(subTab) {
   if (state.forwardSubTab === 'synthesis' && subTab !== 'synthesis') {
-    flushAutoSaveSynthesis();
+    state.synthesisLocalDrafts = {};
     state.synthesisMode = 'view';
   }
   state.activeTab = 'forward';
@@ -850,10 +850,10 @@ function setForwardSubTab(subTab) {
   renderCoordinatorPage();
 }
 
-async function setSynthesisMode(mode) {
+function setSynthesisMode(mode) {
   const nextMode = mode === 'edit' ? 'edit' : 'view';
   if (state.synthesisMode === 'edit' && nextMode === 'view') {
-    await flushAutoSaveSynthesis();
+    state.synthesisLocalDrafts = {};
   }
   state.synthesisMode = nextMode;
   renderCoordinatorPage();
@@ -1219,15 +1219,156 @@ function getDirtySynthesisIds() {
 function setSynthesisAutoSaveStatusUI(status, detail = '') {
   const el = document.getElementById('synthesis-auto-save-status');
   if (!el) return;
-  if (status === 'saving') {
+  if (status === 'dirty') {
     el.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-amber-50 text-amber-800 border border-amber-200';
-    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span><span>Đang tự động lưu...</span>`;
+    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500"></span><span>${escapeHtml(detail || 'Có thay đổi chưa lưu')}</span>`;
+  } else if (status === 'saving') {
+    el.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-amber-50 text-amber-800 border border-amber-200';
+    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span><span>${escapeHtml(detail || 'Đang lưu...')}</span>`;
   } else if (status === 'error') {
     el.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-rose-50 text-rose-700 border border-rose-200';
-    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>${escapeHtml(detail || 'Lỗi tự động lưu')}</span>`;
+    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>${escapeHtml(detail || 'Lỗi khi lưu')}</span>`;
   } else {
     el.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200';
-    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span><span>${escapeHtml(detail || 'Đã tự động lưu')}</span>`;
+    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span><span>${escapeHtml(detail || 'Đã lưu')}</span>`;
+  }
+}
+
+function updateSynthesisLiveProgressUI() {
+  const orderedIds = getOrderedItemIds();
+  const total = orderedIds.length;
+  const completed = orderedIds.filter(id => (getSynthesisFieldValue(id, 'text') || '').trim().length > 0).length;
+  const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+  const isAllDone = total > 0 && completed >= total;
+
+  const badge = document.getElementById('synthesis-progress-badge');
+  if (badge) badge.textContent = `${completed}/${total} (${percent}%)`;
+
+  const allEl = document.getElementById('syn-filter-all');
+  if (allEl) allEl.textContent = String(total);
+
+  const unfEl = document.getElementById('syn-filter-unfinished');
+  if (unfEl) unfEl.textContent = String(total - completed);
+
+  const syncBtn = document.getElementById('btn-sync-synthesis');
+  if (syncBtn && !isPublishingSynthesis) {
+    syncBtn.className = `px-4 py-2 text-sm font-bold rounded-xl shadow-sm transition ${
+      isAllDone
+        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+        : 'bg-slate-200 hover:bg-slate-300 text-slate-600'
+    }`;
+    syncBtn.title = isAllDone
+      ? 'Lưu phiên bản mới và đồng bộ sang trang Dịch ngược & Hội đồng chuyên gia'
+      : `Cần điền đầy đủ tất cả ${total} mục trước khi đồng bộ`;
+  }
+
+  orderedIds.forEach(id => {
+    const numEl = document.getElementById(`syn-row-num-${id}`);
+    if (numEl) {
+      const done = (getSynthesisFieldValue(id, 'text') || '').trim().length > 0;
+      numEl.className = `text-xs font-bold ${done ? 'text-emerald-700' : 'text-slate-500'}`;
+    }
+  });
+}
+
+function setSynthesisFilter(filter) {
+  state.synthesisFilter = filter || 'ALL';
+  renderCoordinatorPage();
+}
+
+function updateSynthesisField(itemId, prop, value) {
+  if (!state.items[itemId]) return;
+  const savedVal = getSavedSynthesisEntry(itemId)[prop] || '';
+
+  if (!state.synthesisLocalDrafts[itemId]) state.synthesisLocalDrafts[itemId] = {};
+  if (savedVal === value) {
+    delete state.synthesisLocalDrafts[itemId][prop];
+    if (Object.keys(state.synthesisLocalDrafts[itemId]).length === 0) {
+      delete state.synthesisLocalDrafts[itemId];
+    }
+  } else {
+    state.synthesisLocalDrafts[itemId][prop] = value;
+  }
+
+  updateSynthesisLiveProgressUI();
+  setSynthesisAutoSaveStatusUI(getDirtySynthesisIds().length > 0 ? 'dirty' : 'saved');
+}
+
+async function flushAutoSaveSynthesis() {
+  clearTimeout(synthesisAutoSaveTimer);
+  const dirtyIds = getDirtySynthesisIds();
+  if (dirtyIds.length === 0) {
+    setSynthesisAutoSaveStatusUI('saved');
+    return true;
+  }
+  if (!isCloudReady()) {
+    setSynthesisAutoSaveStatusUI('error', 'Chưa kết nối máy chủ');
+    return false;
+  }
+  if (isSynthesisAutoSaving) {
+    hasQueuedSynthesisAutoSave = true;
+    return false;
+  }
+
+  isSynthesisAutoSaving = true;
+  setSynthesisAutoSaveStatusUI('saving', 'Đang lưu bản nháp...');
+
+  const nowIso = new Date().toISOString();
+  const itemsPatch = {};
+  const snapshotToClear = {};
+
+  dirtyIds.forEach(id => {
+    const prev = getSavedSynthesisEntry(id);
+    const draft = state.synthesisLocalDrafts[id] || {};
+    itemsPatch[id] = {
+      text: 'text' in draft ? draft.text : (prev.text || ''),
+      note: 'note' in draft ? draft.note : (prev.note || ''),
+      updatedAt: nowIso
+    };
+    snapshotToClear[id] = { ...draft };
+  });
+
+  const updatedBy = formatFullNameWithDegree(
+    state.currentUser && state.currentUser.name,
+    state.currentUser && state.currentUser.degree
+  ) || getUserEmail(fbUser) || 'Điều phối viên';
+
+  try {
+    await setDoc(getForwardSynthesisDoc(), {
+      updatedAt: nowIso,
+      updatedBy,
+      items: itemsPatch
+    }, { merge: true });
+
+    if (!state.synthesisDoc) state.synthesisDoc = { items: {} };
+    if (!state.synthesisDoc.items) state.synthesisDoc.items = {};
+    Object.assign(state.synthesisDoc.items, itemsPatch);
+    state.synthesisDoc.updatedAt = nowIso;
+    state.synthesisDoc.updatedBy = updatedBy;
+
+    Object.entries(snapshotToClear).forEach(([id, sentDraft]) => {
+      if (!state.synthesisLocalDrafts[id]) return;
+      Object.entries(sentDraft).forEach(([prop, sentVal]) => {
+        if (state.synthesisLocalDrafts[id][prop] === sentVal) {
+          delete state.synthesisLocalDrafts[id][prop];
+        }
+      });
+      if (Object.keys(state.synthesisLocalDrafts[id]).length === 0) {
+        delete state.synthesisLocalDrafts[id];
+      }
+    });
+
+    updateSynthesisLiveProgressUI();
+    const savedTime = new Date(nowIso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    setSynthesisAutoSaveStatusUI('saved', `Đã lưu lúc ${savedTime}`);
+    return true;
+  } catch (err) {
+    console.error('Error saving forward synthesis draft:', err);
+    setSynthesisAutoSaveStatusUI('error', 'Lỗi khi lưu');
+    return false;
+  } finally {
+    isSynthesisAutoSaving = false;
+    hasQueuedSynthesisAutoSave = false;
   }
 }
 
@@ -1445,8 +1586,7 @@ function copyTranslatorItemToSynthesis(itemId, subId) {
     autoResizeTextarea(ta);
   }
   updateSynthesisField(itemId, 'text', textVal);
-  flushAutoSaveSynthesis();
-  showToast('Đã chọn nội dung vào Bản dịch xuôi tổng hợp.', 'success');
+  showToast('Đã chọn nội dung vào bảng tổng hợp. Nhấn "Lưu" hoặc "Đồng bộ" để xác nhận.', 'info');
 }
 
 function confirmPrefillSynthesisFromSelect() {
@@ -1466,45 +1606,23 @@ function confirmPrefillSynthesisFromSelect() {
     'Xác nhận nạp nhanh vào bảng tổng hợp',
     `Toàn bộ cột TIẾNG VIỆT (TỔNG HỢP) sẽ được nạp theo bản dịch đã gửi của "${label}".\nBạn có muốn tiếp tục không?`,
     async () => {
-      if (!isCloudReady()) {
-        showToast('Chưa kết nối máy chủ dữ liệu.', 'error');
-        return;
-      }
-      const nowIso = new Date().toISOString();
-      const itemsPatch = {};
       getOrderedItemIds().forEach(id => {
         const snap = (sub.snapshot && sub.snapshot[id]) || {};
-        const prev = getSavedSynthesisEntry(id);
-        itemsPatch[id] = {
-          text: stripLeadingNumber(snap.text || ''),
-          note: prev.note || '',
-          updatedAt: nowIso
-        };
+        const nextText = stripLeadingNumber(snap.text || '');
+        const savedText = getSavedSynthesisEntry(id).text || '';
+        if (!state.synthesisLocalDrafts[id]) state.synthesisLocalDrafts[id] = {};
+        if (savedText === nextText) {
+          delete state.synthesisLocalDrafts[id].text;
+          if (Object.keys(state.synthesisLocalDrafts[id]).length === 0) {
+            delete state.synthesisLocalDrafts[id];
+          }
+        } else {
+          state.synthesisLocalDrafts[id].text = nextText;
+        }
       });
 
-      const updatedBy = formatFullNameWithDegree(
-        state.currentUser && state.currentUser.name,
-        state.currentUser && state.currentUser.degree
-      ) || getUserEmail(fbUser) || 'Điều phối viên';
-
-      try {
-        clearTimeout(synthesisAutoSaveTimer);
-        await setDoc(getForwardSynthesisDoc(), {
-          updatedAt: nowIso,
-          updatedBy,
-          items: itemsPatch
-        }, { merge: true });
-
-        if (!state.synthesisDoc) state.synthesisDoc = { items: {} };
-        if (!state.synthesisDoc.items) state.synthesisDoc.items = {};
-        Object.assign(state.synthesisDoc.items, itemsPatch);
-        state.synthesisLocalDrafts = {};
-        renderCoordinatorPage();
-        showToast(`Đã nạp bản dịch của ${label} vào bảng tổng hợp.`, 'success');
-      } catch (err) {
-        console.error('Prefill synthesis error:', err);
-        showToast('Lỗi khi nạp dữ liệu lên hệ thống.', 'error');
-      }
+      renderCoordinatorPage();
+      showToast(`Đã nạp bản dịch của ${label} vào bảng. Nhấn "Lưu" hoặc "Đồng bộ" để xác nhận.`, 'info');
     }
   );
 }
@@ -1529,12 +1647,21 @@ async function publishSynthesisAndSaveVersion({ customItemsMap = null, notePrefi
     };
   };
 
-  const completed = orderedIds.filter(id => readEntry(id).text.length > 0).length;
-  if (completed === 0) {
-    showToast('Bản dịch xuôi tổng hợp đang trống. Vui lòng nhập ít nhất một mục trước khi hoàn tất.', 'error');
+  const missingList = [];
+  orderedIds.forEach((id, idx) => {
+    if (!readEntry(id).text) missingList.push(idx + 1);
+  });
+
+  if (missingList.length > 0) {
+    const previewMissing = missingList.slice(0, 6).join(', ') + (missingList.length > 6 ? '...' : '');
+    showToast(
+      `Bắt buộc điền đầy đủ tất cả ${orderedIds.length} mục mới có thể đồng bộ sang các trang (còn ${missingList.length} mục trống — STT: ${previewMissing}).`,
+      'error'
+    );
     return false;
   }
 
+  const completed = orderedIds.length;
   const nowIso = new Date().toISOString();
   const itemsPatch = {};
   const publishedItems = {};
@@ -1616,7 +1743,41 @@ async function publishSynthesisAndSaveVersion({ customItemsMap = null, notePrefi
   return versionRecord;
 }
 
-async function completeSynthesisEditAndPublish() {
+async function saveSynthesisDraftOnly() {
+  if (isSynthesisAutoSaving || isPublishingSynthesis) return;
+  if (!isCloudReady()) {
+    showToast('Chưa kết nối máy chủ dữ liệu.', 'error');
+    return;
+  }
+
+  const saveBtn = document.getElementById('btn-save-synthesis-draft');
+  if (getDirtySynthesisIds().length === 0) {
+    state.synthesisMode = 'view';
+    renderCoordinatorPage();
+    showToast('Đã lưu bản nháp Bản dịch xuôi tổng hợp (không có thay đổi mới).', 'info');
+    return;
+  }
+
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Đang lưu...';
+  }
+
+  const ok = await flushAutoSaveSynthesis();
+  if (ok) {
+    state.synthesisMode = 'view';
+    renderCoordinatorPage();
+    showToast('Đã lưu bản nháp Bản dịch xuôi tổng hợp (chưa đồng bộ sang các trang).', 'success');
+  } else {
+    showToast('Lỗi khi lưu bản nháp lên hệ thống.', 'error');
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Lưu';
+    }
+  }
+}
+
+async function syncSynthesisToPages() {
   if (isPublishingSynthesis) return;
   if (!isCloudReady()) {
     showToast('Chưa kết nối máy chủ dữ liệu.', 'error');
@@ -1624,15 +1785,40 @@ async function completeSynthesisEditAndPublish() {
   }
 
   const orderedIds = getOrderedItemIds();
-  const completed = orderedIds.filter(id => (getSynthesisFieldValue(id, 'text') || '').trim().length > 0).length;
-  if (completed === 0) {
-    showToast('Bản dịch xuôi tổng hợp đang trống. Vui lòng nhập ít nhất một mục trước khi hoàn tất.', 'error');
+  const missingList = [];
+  orderedIds.forEach((id, idx) => {
+    if (!(getSynthesisFieldValue(id, 'text') || '').trim()) {
+      missingList.push({ id, stt: idx + 1 });
+    }
+  });
+
+  if (missingList.length > 0) {
+    const previewMissing = missingList.slice(0, 6).map(x => x.stt).join(', ') + (missingList.length > 6 ? '...' : '');
+    showToast(
+      `Bắt buộc điền đầy đủ tất cả ${orderedIds.length} mục mới có thể đồng bộ sang các trang (còn ${missingList.length} mục trống — STT: ${previewMissing}).`,
+      'error'
+    );
+    const firstMissing = missingList[0];
+    if (firstMissing) {
+      const focusFirstMissing = () => {
+        const ta = document.getElementById(`syn-text-${firstMissing.id}`);
+        if (ta) {
+          ta.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          setTimeout(() => ta.focus(), 200);
+        }
+      };
+      if (!document.getElementById(`syn-text-${firstMissing.id}`)) {
+        state.synthesisFilter = 'ALL';
+        renderCoordinatorPage();
+        setTimeout(focusFirstMissing, 100);
+      } else {
+        focusFirstMissing();
+      }
+    }
     return;
   }
 
-  // Nếu không có thay đổi mới và đã đồng bộ đủ cả 2 trang cùng lịch sử phiên bản thì quay về chế độ Xem luôn
   if (!hasUnsyncedSynthesisChanges()) {
-    await flushAutoSaveSynthesis();
     state.synthesisMode = 'view';
     renderCoordinatorPage();
     showToast('Bản dịch xuôi tổng hợp không có thay đổi mới và đã đồng bộ sang Dịch ngược & Chuyên gia.', 'info');
@@ -1640,10 +1826,10 @@ async function completeSynthesisEditAndPublish() {
   }
 
   isPublishingSynthesis = true;
-  const finishBtn = document.getElementById('btn-finish-synthesis-edit');
-  if (finishBtn) {
-    finishBtn.disabled = true;
-    finishBtn.textContent = 'Đang lưu & đồng bộ...';
+  const syncBtn = document.getElementById('btn-sync-synthesis');
+  if (syncBtn) {
+    syncBtn.disabled = true;
+    syncBtn.textContent = 'Đang đồng bộ...';
   }
 
   try {
@@ -1653,19 +1839,38 @@ async function completeSynthesisEditAndPublish() {
       state.synthesisMode = 'view';
       renderCoordinatorPage();
       showToast(
-        `Đã lưu Phiên bản #${savedVer.versionNumber} và tự động đưa sang trang Dịch ngược & Hội đồng chuyên gia!`,
+        `Đã lưu Phiên bản #${savedVer.versionNumber} và đồng bộ sang trang Dịch ngược & Hội đồng chuyên gia!`,
         'success'
       );
     }
   } catch (err) {
-    console.error('Complete synthesis edit & publish error:', err);
-    showToast('Lỗi khi hoàn tất chỉnh sửa và đồng bộ dữ liệu.', 'error');
-    if (finishBtn) {
-      finishBtn.disabled = false;
-      finishBtn.textContent = 'Hoàn tất chỉnh sửa';
+    console.error('Sync synthesis to pages error:', err);
+    showToast('Lỗi khi đồng bộ dữ liệu sang các trang.', 'error');
+    if (syncBtn) {
+      syncBtn.disabled = false;
+      syncBtn.textContent = 'Đồng bộ';
     }
   } finally {
     isPublishingSynthesis = false;
+  }
+}
+
+function cancelSynthesisEditMode() {
+  clearTimeout(synthesisAutoSaveTimer);
+  const doCancel = () => {
+    state.synthesisLocalDrafts = {};
+    state.synthesisMode = 'view';
+    renderCoordinatorPage();
+  };
+
+  if (getDirtySynthesisIds().length > 0) {
+    openConfirmDialog(
+      'Hủy thay đổi chưa lưu',
+      'Bạn đang có thay đổi chưa được lưu trong Bản dịch xuôi tổng hợp.\nBạn có chắc chắn muốn hủy bỏ các thay đổi này và quay lại chế độ Xem?',
+      doCancel
+    );
+  } else {
+    doCancel();
   }
 }
 
@@ -1957,6 +2162,8 @@ function renderSynthesisTab() {
   const completed = orderedIds.filter(id => (getSynthesisFieldValue(id, 'text') || '').trim().length > 0).length;
   const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
   const unfinishedCount = total - completed;
+  const isAllDone = total > 0 && completed >= total;
+  const hasDirtyDraft = getDirtySynthesisIds().length > 0;
   const translators = getUniqueSubmittedTranslators();
   const isEditMode = state.synthesisMode === 'edit';
 
@@ -1976,8 +2183,8 @@ function renderSynthesisTab() {
   const syncStatusBadge = !isSyncedBoth
     ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-50 text-amber-800 border border-amber-200">Chưa đồng bộ Dịch ngược &amp; Chuyên gia</span>`
     : (hasPendingSync
-      ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-50 text-amber-800 border border-amber-200">Có bản nháp chưa hoàn tất đồng bộ</span>`
-      : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">✓ Đã đưa sang Dịch ngược &amp; Chuyên gia${latestVerNum ? ` • Phiên bản #${latestVerNum}` : ''}${syncedTime ? ` (${syncedTime})` : ''}</span>`);
+      ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-50 text-amber-800 border border-amber-200">Có bản nháp chưa đồng bộ</span>`
+      : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">✓ Đã đồng bộ sang Dịch ngược &amp; Chuyên gia${latestVerNum ? ` • Phiên bản #${latestVerNum}` : ''}${syncedTime ? ` (${syncedTime})` : ''}</span>`);
 
   // Bảng ở chế độ CHỈ XEM (4 cột gọn gàng, chỉ đọc)
   const viewRowsHtml = filteredIds.map(id => {
@@ -1999,7 +2206,7 @@ function renderSynthesisTab() {
     `;
   }).join('');
 
-  // Bảng ở chế độ CHỈNH SỬA (5 cột kèm bản dịch tham khảo & ô nhập liệu tự động lưu)
+  // Bảng ở chế độ CHỈNH SỬA (5 cột kèm bản dịch tham khảo & ô nhập liệu)
   const editRowsHtml = !isEditMode ? '' : filteredIds.map(id => {
     const item = state.items[id] || {};
     const stt = orderedIds.indexOf(id) + 1;
@@ -2050,7 +2257,6 @@ function renderSynthesisTab() {
             aria-label="Tiếng Việt tổng hợp mục ${stt}"
             data-bind-synthesis="${id}:text"
             oninput="updateSynthesisField('${id}', 'text', this.value); autoResizeTextarea(this)"
-            onblur="flushAutoSaveSynthesis()"
             class="block w-full bg-transparent text-left text-sm sm:text-base leading-relaxed text-sky-950 outline-none resize-none overflow-hidden"
           >${escapeHtml(viVal)}</textarea>
         </td>
@@ -2062,7 +2268,6 @@ function renderSynthesisTab() {
             aria-label="Ghi chú tổng hợp mục ${stt}"
             data-bind-synthesis="${id}:note"
             oninput="updateSynthesisField('${id}', 'note', this.value); autoResizeTextarea(this)"
-            onblur="flushAutoSaveSynthesis()"
             class="block w-full bg-transparent text-left text-sm sm:text-base leading-relaxed text-slate-700 outline-none resize-none overflow-hidden"
           >${escapeHtml(noteVal)}</textarea>
         </td>
@@ -2081,7 +2286,7 @@ function renderSynthesisTab() {
 
       ${state.synthesisVersions.length === 0 ? `
         <div class="bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-sky-200 shadow-sm">
-          Chưa có phiên bản nào được lưu. Khi bạn bấm <strong>Chỉnh sửa</strong> rồi chọn <strong>Hoàn tất chỉnh sửa</strong>, hệ thống sẽ tự động lưu phiên bản tại đây và đưa sang trang Dịch ngược &amp; Hội đồng chuyên gia.
+          Chưa có phiên bản nào được đồng bộ. Khi bạn điền đầy đủ tất cả ${total} mục trong chế độ <strong>Chỉnh sửa</strong> rồi bấm <strong>Đồng bộ</strong>, hệ thống sẽ tự động lưu phiên bản tại đây và đưa sang trang Dịch ngược &amp; Hội đồng chuyên gia.
         </div>
       ` : `
         <div class="space-y-3">
@@ -2167,9 +2372,13 @@ function renderSynthesisTab() {
             <span class="inline-flex items-center px-2.5 py-0.5 text-xs font-bold rounded-full bg-amber-100 text-amber-900 border border-amber-300">
               Chế độ Chỉnh sửa
             </span>
-            <span id="synthesis-auto-save-status" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
-              <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-              <span>Đã tự động lưu</span>
+            <span id="synthesis-auto-save-status" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl ${
+              hasDirtyDraft
+                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+            }">
+              <span class="w-2 h-2 rounded-full ${hasDirtyDraft ? 'bg-amber-500' : 'bg-emerald-500'}"></span>
+              <span>${hasDirtyDraft ? 'Có thay đổi chưa lưu' : 'Đã lưu'}</span>
             </span>
           ` : `
             <span class="inline-flex items-center px-2.5 py-0.5 text-xs font-bold rounded-full bg-sky-100 text-sky-900 border border-sky-200">
@@ -2186,15 +2395,28 @@ function renderSynthesisTab() {
               onclick="cancelSynthesisEditMode()"
               class="px-3.5 py-2 text-sm font-semibold rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 shadow-sm transition"
             >
-              Quay lại Xem
+              Hủy
             </button>
             <button
-              id="btn-finish-synthesis-edit"
+              id="btn-save-synthesis-draft"
               type="button"
-              onclick="completeSynthesisEditAndPublish()"
-              class="px-4 py-2 text-sm font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white shadow-sm transition"
+              onclick="saveSynthesisDraftOnly()"
+              class="px-4 py-2 text-sm font-bold rounded-xl bg-sky-500 hover:bg-sky-600 disabled:opacity-60 text-white shadow-sm transition"
             >
-              Hoàn tất chỉnh sửa
+              Lưu
+            </button>
+            <button
+              id="btn-sync-synthesis"
+              type="button"
+              onclick="syncSynthesisToPages()"
+              title="${isAllDone ? 'Lưu phiên bản mới và đồng bộ sang trang Dịch ngược & Hội đồng chuyên gia' : `Cần điền đầy đủ tất cả ${total} mục trước khi đồng bộ`}"
+              class="px-4 py-2 text-sm font-bold rounded-xl shadow-sm transition ${
+                isAllDone
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  : 'bg-slate-200 hover:bg-slate-300 text-slate-600'
+              }"
+            >
+              Đồng bộ
             </button>
           ` : `
             <button
@@ -2210,7 +2432,7 @@ function renderSynthesisTab() {
 
       ${isEditMode ? `
         <div class="bg-sky-50 border border-sky-200 rounded-2xl px-4 py-2.5 text-xs sm:text-sm text-sky-900">
-          Sau khi bấm <strong>Hoàn tất chỉnh sửa</strong>, hệ thống sẽ tự động lưu lại phiên bản mới và cập nhật đồng thời sang trang <strong>Dịch ngược</strong> và <strong>Hội đồng chuyên gia</strong>.
+          Bấm <strong>Lưu</strong> để lưu tạm tiến độ chỉnh sửa (chưa đưa sang các trang). Bắt buộc điền đầy đủ <strong>${total}/${total} mục</strong> mới có thể bấm <strong>Đồng bộ</strong> để lưu phiên bản mới và cập nhật sang trang <strong>Dịch ngược</strong> &amp; <strong>Hội đồng chuyên gia</strong>.
         </div>
       ` : ''}
 
@@ -3651,7 +3873,8 @@ Object.assign(window, {
   focusCellTextarea,
   copyTranslatorItemToSynthesis,
   confirmPrefillSynthesisFromSelect,
-  completeSynthesisEditAndPublish,
+  saveSynthesisDraftOnly,
+  syncSynthesisToPages,
   cancelSynthesisEditMode,
   scrollToSynthesisHistory,
   confirmRestoreSynthesisVersion,
