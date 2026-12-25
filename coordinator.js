@@ -1138,6 +1138,462 @@ function matchesSubmissionFilter(sub, filterKey) {
 }
 
 // ============================================================================
+// 6B. XỬ LÝ BẢN DỊCH XUÔI TỔNG HỢP (TỰ ĐỘNG LƯU & ĐƯA SANG CHUYÊN GIA / DỊCH NGƯỢC)
+// ============================================================================
+function getSavedSynthesisEntry(itemId) {
+  if (state.synthesisDoc && state.synthesisDoc.items && state.synthesisDoc.items[itemId]) {
+    const entry = state.synthesisDoc.items[itemId];
+    return {
+      text: entry.text || '',
+      note: entry.note || '',
+      updatedAt: entry.updatedAt || ''
+    };
+  }
+  const fallbackT12 = (state.items[itemId] && state.items[itemId].t12) || '';
+  return { text: fallbackT12, note: '', updatedAt: '' };
+}
+
+function getSynthesisFieldValue(itemId, prop) {
+  if (state.synthesisLocalDrafts[itemId] && prop in state.synthesisLocalDrafts[itemId]) {
+    return state.synthesisLocalDrafts[itemId][prop];
+  }
+  return getSavedSynthesisEntry(itemId)[prop] || '';
+}
+
+function getDirtySynthesisIds() {
+  return Object.keys(state.synthesisLocalDrafts).filter(
+    id => state.synthesisLocalDrafts[id] && Object.keys(state.synthesisLocalDrafts[id]).length > 0
+  );
+}
+
+function setSynthesisAutoSaveStatusUI(status, detail = '') {
+  const el = document.getElementById('synthesis-auto-save-status');
+  if (!el) return;
+  if (status === 'saving') {
+    el.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-amber-50 text-amber-800 border border-amber-200';
+    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span><span>Đang tự động lưu...</span>`;
+  } else if (status === 'error') {
+    el.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-rose-50 text-rose-700 border border-rose-200';
+    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>${escapeHtml(detail || 'Lỗi tự động lưu')}</span>`;
+  } else {
+    el.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200';
+    el.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span><span>${escapeHtml(detail || 'Đã tự động lưu')}</span>`;
+  }
+}
+
+function updateSynthesisLiveProgressUI() {
+  const orderedIds = getOrderedItemIds();
+  const total = orderedIds.length;
+  const completed = orderedIds.filter(id => (getSynthesisFieldValue(id, 'text') || '').trim().length > 0).length;
+  const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+  const badge = document.getElementById('synthesis-progress-badge');
+  if (badge) badge.textContent = `${completed}/${total} (${percent}%)`;
+
+  const allEl = document.getElementById('syn-filter-all');
+  if (allEl) allEl.textContent = String(total);
+
+  const unfEl = document.getElementById('syn-filter-unfinished');
+  if (unfEl) unfEl.textContent = String(total - completed);
+
+  orderedIds.forEach(id => {
+    const numEl = document.getElementById(`syn-row-num-${id}`);
+    if (numEl) {
+      const done = (getSynthesisFieldValue(id, 'text') || '').trim().length > 0;
+      numEl.className = `text-xs font-bold ${done ? 'text-emerald-700' : 'text-slate-500'}`;
+    }
+  });
+}
+
+function setSynthesisFilter(filter) {
+  state.synthesisFilter = filter || 'ALL';
+  renderCoordinatorPage();
+}
+
+function updateSynthesisField(itemId, prop, value) {
+  if (!state.items[itemId]) return;
+  const savedVal = getSavedSynthesisEntry(itemId)[prop] || '';
+
+  if (!state.synthesisLocalDrafts[itemId]) state.synthesisLocalDrafts[itemId] = {};
+  if (savedVal === value) {
+    delete state.synthesisLocalDrafts[itemId][prop];
+    if (Object.keys(state.synthesisLocalDrafts[itemId]).length === 0) {
+      delete state.synthesisLocalDrafts[itemId];
+    }
+  } else {
+    state.synthesisLocalDrafts[itemId][prop] = value;
+  }
+
+  updateSynthesisLiveProgressUI();
+
+  if (getDirtySynthesisIds().length > 0) {
+    setSynthesisAutoSaveStatusUI('saving');
+    clearTimeout(synthesisAutoSaveTimer);
+    synthesisAutoSaveTimer = setTimeout(() => {
+      flushAutoSaveSynthesis();
+    }, 650);
+  } else {
+    clearTimeout(synthesisAutoSaveTimer);
+    setSynthesisAutoSaveStatusUI('saved');
+  }
+}
+
+async function flushAutoSaveSynthesis() {
+  clearTimeout(synthesisAutoSaveTimer);
+  const dirtyIds = getDirtySynthesisIds();
+  if (dirtyIds.length === 0) {
+    setSynthesisAutoSaveStatusUI('saved');
+    return;
+  }
+  if (!isCloudReady()) {
+    setSynthesisAutoSaveStatusUI('error', 'Chưa kết nối máy chủ');
+    return;
+  }
+  if (isSynthesisAutoSaving) {
+    hasQueuedSynthesisAutoSave = true;
+    return;
+  }
+
+  isSynthesisAutoSaving = true;
+  setSynthesisAutoSaveStatusUI('saving');
+
+  const nowIso = new Date().toISOString();
+  const itemsPatch = {};
+  const snapshotToClear = {};
+
+  dirtyIds.forEach(id => {
+    const prev = getSavedSynthesisEntry(id);
+    const draft = state.synthesisLocalDrafts[id] || {};
+    itemsPatch[id] = {
+      text: 'text' in draft ? draft.text : (prev.text || ''),
+      note: 'note' in draft ? draft.note : (prev.note || ''),
+      updatedAt: nowIso
+    };
+    snapshotToClear[id] = { ...draft };
+  });
+
+  const updatedBy = formatFullNameWithDegree(
+    state.currentUser && state.currentUser.name,
+    state.currentUser && state.currentUser.degree
+  ) || getUserEmail(fbUser) || 'Điều phối viên';
+
+  try {
+    await setDoc(getForwardSynthesisDoc(), {
+      updatedAt: nowIso,
+      updatedBy,
+      items: itemsPatch
+    }, { merge: true });
+
+    if (!state.synthesisDoc) state.synthesisDoc = { items: {} };
+    if (!state.synthesisDoc.items) state.synthesisDoc.items = {};
+    Object.assign(state.synthesisDoc.items, itemsPatch);
+    state.synthesisDoc.updatedAt = nowIso;
+    state.synthesisDoc.updatedBy = updatedBy;
+
+    Object.entries(snapshotToClear).forEach(([id, sentDraft]) => {
+      if (!state.synthesisLocalDrafts[id]) return;
+      Object.entries(sentDraft).forEach(([prop, sentVal]) => {
+        if (state.synthesisLocalDrafts[id][prop] === sentVal) {
+          delete state.synthesisLocalDrafts[id][prop];
+        }
+      });
+      if (Object.keys(state.synthesisLocalDrafts[id]).length === 0) {
+        delete state.synthesisLocalDrafts[id];
+      }
+    });
+
+    updateSynthesisLiveProgressUI();
+    const savedTime = new Date(nowIso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    setSynthesisAutoSaveStatusUI('saved', `Đã tự động lưu lúc ${savedTime}`);
+  } catch (err) {
+    console.error('Error auto-saving forward synthesis:', err);
+    setSynthesisAutoSaveStatusUI('error', 'Lỗi tự động lưu');
+  } finally {
+    isSynthesisAutoSaving = false;
+    if (hasQueuedSynthesisAutoSave || getDirtySynthesisIds().length > 0) {
+      hasQueuedSynthesisAutoSave = false;
+      clearTimeout(synthesisAutoSaveTimer);
+      synthesisAutoSaveTimer = setTimeout(() => {
+        flushAutoSaveSynthesis();
+      }, 400);
+    }
+  }
+}
+
+function autoResizeTextarea(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight}px`;
+}
+
+function focusCellTextarea(tdEl) {
+  if (!tdEl) return;
+  const ta = tdEl.querySelector('textarea');
+  if (ta && document.activeElement !== ta) ta.focus();
+}
+
+function hasUnpublishedSynthesisChanges() {
+  if (!state.synthesisDoc || !state.synthesisDoc.publishedToExpert) return false;
+  const pubItems = state.synthesisDoc.publishedItems || {};
+  return getOrderedItemIds().some(id => {
+    const currentTxt = String(getSynthesisFieldValue(id, 'text') || '').trim();
+    const pubTxt = String((pubItems[id] && pubItems[id].text) || '').trim();
+    return currentTxt !== pubTxt;
+  });
+}
+
+function hasUnpublishedSynthesisToBackChanges() {
+  if (!state.synthesisDoc || !state.synthesisDoc.publishedToBack) return false;
+  const pubItems = state.synthesisDoc.publishedToBackItems || {};
+  return getOrderedItemIds().some(id => {
+    const currentTxt = String(getSynthesisFieldValue(id, 'text') || '').trim();
+    const pubTxt = String((pubItems[id] && pubItems[id].text) || '').trim();
+    return currentTxt !== pubTxt;
+  });
+}
+
+function copyTranslatorItemToSynthesis(itemId, subId) {
+  const sub = state.forwardSubmissions.find(s => s.id === subId);
+  if (!sub || !sub.snapshot || !sub.snapshot[itemId]) {
+    showToast('Không tìm thấy nội dung để sao chép.', 'error');
+    return;
+  }
+  const textVal = stripLeadingNumber(sub.snapshot[itemId].text || '').trim();
+  if (!textVal) {
+    showToast('Mục này đang trống.', 'error');
+    return;
+  }
+
+  const ta = document.getElementById(`syn-text-${itemId}`);
+  if (ta) {
+    ta.value = textVal;
+    autoResizeTextarea(ta);
+  }
+  updateSynthesisField(itemId, 'text', textVal);
+  flushAutoSaveSynthesis();
+  showToast('Đã chọn nội dung vào Bản dịch xuôi tổng hợp.', 'success');
+}
+
+function confirmPrefillSynthesisFromSelect() {
+  const selectEl = document.getElementById('syn-prefill-select');
+  const subId = selectEl ? selectEl.value : '';
+  if (!subId) {
+    showToast('Vui lòng chọn một bản dịch đã gửi để nạp.', 'error');
+    return;
+  }
+  const sub = state.forwardSubmissions.find(s => s.id === subId);
+  if (!sub) {
+    showToast('Không tìm thấy bản dịch đã chọn.', 'error');
+    return;
+  }
+  const label = getSubmissionDisplayName(sub);
+  openConfirmDialog(
+    'Xác nhận nạp nhanh vào bảng tổng hợp',
+    `Toàn bộ cột TIẾNG VIỆT (TỔNG HỢP) sẽ được nạp theo bản dịch đã gửi của "${label}".\nBạn có muốn tiếp tục không?`,
+    async () => {
+      if (!isCloudReady()) {
+        showToast('Chưa kết nối máy chủ dữ liệu.', 'error');
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const itemsPatch = {};
+      getOrderedItemIds().forEach(id => {
+        const snap = (sub.snapshot && sub.snapshot[id]) || {};
+        const prev = getSavedSynthesisEntry(id);
+        itemsPatch[id] = {
+          text: stripLeadingNumber(snap.text || ''),
+          note: prev.note || '',
+          updatedAt: nowIso
+        };
+      });
+
+      const updatedBy = formatFullNameWithDegree(
+        state.currentUser && state.currentUser.name,
+        state.currentUser && state.currentUser.degree
+      ) || getUserEmail(fbUser) || 'Điều phối viên';
+
+      try {
+        clearTimeout(synthesisAutoSaveTimer);
+        await setDoc(getForwardSynthesisDoc(), {
+          updatedAt: nowIso,
+          updatedBy,
+          items: itemsPatch
+        }, { merge: true });
+
+        if (!state.synthesisDoc) state.synthesisDoc = { items: {} };
+        if (!state.synthesisDoc.items) state.synthesisDoc.items = {};
+        Object.assign(state.synthesisDoc.items, itemsPatch);
+        state.synthesisLocalDrafts = {};
+        renderCoordinatorPage();
+        showToast(`Đã nạp bản dịch của ${label} vào bảng tổng hợp.`, 'success');
+      } catch (err) {
+        console.error('Prefill synthesis error:', err);
+        showToast('Lỗi khi nạp dữ liệu lên hệ thống.', 'error');
+      }
+    }
+  );
+}
+
+function confirmPublishSynthesisToExpert() {
+  if (!isCloudReady()) {
+    showToast('Chưa kết nối máy chủ dữ liệu.', 'error');
+    return;
+  }
+  const orderedIds = getOrderedItemIds();
+  const completed = orderedIds.filter(id => (getSynthesisFieldValue(id, 'text') || '').trim().length > 0).length;
+  if (completed === 0) {
+    showToast('Bản dịch xuôi tổng hợp đang trống. Vui lòng nhập ít nhất một mục trước khi đưa sang trang Chuyên gia.', 'error');
+    return;
+  }
+
+  const warningText = completed < orderedIds.length
+    ? `\n(Lưu ý: Hiện mới hoàn thành ${completed}/${orderedIds.length} mục.)`
+    : '';
+
+  openConfirmDialog(
+    'Đưa Bản dịch xuôi tổng hợp sang trang Chuyên gia',
+    `Bạn có chắc chắn muốn đưa Bản dịch xuôi tổng hợp (${completed}/${orderedIds.length} mục) sang trang Hội đồng chuyên gia để thẩm định?${warningText}`,
+    async () => {
+      try {
+        await flushAutoSaveSynthesis();
+        const nowIso = new Date().toISOString();
+        const publishedItems = {};
+        const itemsPatch = {};
+
+        orderedIds.forEach(id => {
+          const textVal = String(getSynthesisFieldValue(id, 'text') || '').trim();
+          const noteVal = String(getSynthesisFieldValue(id, 'note') || '').trim();
+          publishedItems[id] = { text: textVal, note: noteVal };
+          itemsPatch[id] = { text: textVal, note: noteVal, updatedAt: nowIso };
+        });
+
+        const publisher = formatFullNameWithDegree(
+          state.currentUser && state.currentUser.name,
+          state.currentUser && state.currentUser.degree
+        ) || getUserEmail(fbUser) || 'Điều phối viên';
+
+        const payload = {
+          updatedAt: nowIso,
+          updatedBy: publisher,
+          items: itemsPatch,
+          publishedToExpert: true,
+          publishedAt: nowIso,
+          publishedBy: publisher,
+          publishedItems
+        };
+
+        await setDoc(getForwardSynthesisDoc(), payload, { merge: true });
+        state.synthesisDoc = { ...(state.synthesisDoc || {}), ...payload };
+
+        // Đồng bộ dự phòng sang trường t12 trong beaton_items
+        try {
+          await Promise.all(orderedIds.map(id =>
+            setDoc(getItemDoc(id), { t12: publishedItems[id].text }, { merge: true })
+          ));
+        } catch (_) {}
+
+        renderCoordinatorPage();
+        showToast('Đã đưa Bản dịch xuôi tổng hợp sang trang Hội đồng chuyên gia thành công!', 'success');
+      } catch (err) {
+        console.error('Publish synthesis to expert error:', err);
+        showToast('Lỗi khi đưa Bản dịch xuôi tổng hợp sang trang Chuyên gia.', 'error');
+      }
+    }
+  );
+}
+
+function confirmPublishSynthesisToBack() {
+  if (!isCloudReady()) {
+    showToast('Chưa kết nối máy chủ dữ liệu.', 'error');
+    return;
+  }
+  const orderedIds = getOrderedItemIds();
+  const completed = orderedIds.filter(id => (getSynthesisFieldValue(id, 'text') || '').trim().length > 0).length;
+  if (completed === 0) {
+    showToast('Bản dịch xuôi tổng hợp đang trống. Vui lòng nhập ít nhất một mục trước khi đưa sang trang Dịch ngược.', 'error');
+    return;
+  }
+
+  const warningText = completed < orderedIds.length
+    ? `\n(Lưu ý: Hiện mới hoàn thành ${completed}/${orderedIds.length} mục.)`
+    : '';
+
+  openConfirmDialog(
+    'Đưa Bản dịch xuôi tổng hợp sang trang Dịch ngược',
+    `Bạn có chắc chắn muốn đưa phần Tiếng Việt của Bản dịch xuôi tổng hợp (${completed}/${orderedIds.length} mục) sang trang Dịch ngược?${warningText}`,
+    async () => {
+      try {
+        await flushAutoSaveSynthesis();
+        const nowIso = new Date().toISOString();
+        const publishedToBackItems = {};
+        const itemsPatch = {};
+
+        orderedIds.forEach(id => {
+          const textVal = String(getSynthesisFieldValue(id, 'text') || '').trim();
+          const noteVal = String(getSynthesisFieldValue(id, 'note') || '').trim();
+          publishedToBackItems[id] = { text: textVal };
+          itemsPatch[id] = { text: textVal, note: noteVal, updatedAt: nowIso };
+        });
+
+        const publisher = formatFullNameWithDegree(
+          state.currentUser && state.currentUser.name,
+          state.currentUser && state.currentUser.degree
+        ) || getUserEmail(fbUser) || 'Điều phối viên';
+
+        const payload = {
+          updatedAt: nowIso,
+          updatedBy: publisher,
+          items: itemsPatch,
+          publishedToBack: true,
+          publishedToBackAt: nowIso,
+          publishedToBackBy: publisher,
+          publishedToBackItems
+        };
+
+        await setDoc(getForwardSynthesisDoc(), payload, { merge: true });
+        state.synthesisDoc = { ...(state.synthesisDoc || {}), ...payload };
+
+        renderCoordinatorPage();
+        showToast('Đã đưa Bản dịch xuôi tổng hợp sang trang Dịch ngược thành công!', 'success');
+      } catch (err) {
+        console.error('Publish synthesis to back error:', err);
+        showToast('Lỗi khi đưa Bản dịch xuôi tổng hợp sang trang Dịch ngược.', 'error');
+      }
+    }
+  );
+}
+
+async function exportSynthesisExcel() {
+  const orderedIds = getOrderedItemIds();
+  const syn = state.synthesisDoc || {};
+  const metaRows = [
+    ['BẢN DỊCH XUÔI TỔNG HỢP — BACK-PAQ-10', ''],
+    ['Cập nhật lần cuối', syn.updatedAt ? formatSavedTime(syn.updatedAt) : '—'],
+    ['Đưa sang trang Chuyên gia', syn.publishedToExpert ? `Đã đưa (${formatSavedTime(syn.publishedAt) || '—'})` : 'Chưa đưa'],
+    ['Đưa sang trang Dịch ngược', syn.publishedToBack ? `Đã đưa (${formatSavedTime(syn.publishedToBackAt) || '—'})` : 'Chưa đưa']
+  ];
+
+  const headerRow = ['STT', 'TIẾNG ANH', 'TIẾNG VIỆT (TỔNG HỢP)', 'GHI CHÚ'];
+  const dataRows = orderedIds.map((id, idx) => {
+    const item = state.items[id] || {};
+    return [
+      idx + 1,
+      toSentenceCase(stripLeadingNumber(item.source || '')),
+      stripLeadingNumber(getSynthesisFieldValue(id, 'text') || ''),
+      getSynthesisFieldValue(id, 'note') || ''
+    ];
+  });
+
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  await exportRowsToExcel(
+    `BanDichXuoiTongHop_BackPAQ10_${dateStamp}`,
+    'BanDichXuoiTongHop',
+    [...metaRows, [], headerRow, ...dataRows],
+    [{ wch: 8 }, { wch: 48 }, { wch: 48 }, { wch: 32 }]
+  );
+}
+
+// ============================================================================
 // 7B. MỤC CHÍNH 1: DỊCH XUÔI (Tổng quan | Bản đã gửi | Bản tổng hợp)
 // ============================================================================
 function renderForwardSection() {
@@ -2150,6 +2606,99 @@ function getUniqueSubmittedExperts() {
   });
   return unique;
 }
+
+function buildSubmittedListHTML(submissionsList) {
+  const list = Array.isArray(submissionsList) ? submissionsList : [];
+  if (list.length === 0) {
+    return `
+      <div class="bg-white p-8 rounded-xl border border-sky-200 text-center space-y-2 max-w-2xl mx-auto">
+        <div class="text-base font-bold text-sky-950">Bản dịch xuôi đã gửi</div>
+        <p class="text-sm text-amber-700">Chưa có bản dịch xuôi nào được gửi cho Điều phối viên.</p>
+      </div>
+    `;
+  }
+
+  const orderedIds = getOrderedItemIds();
+  const totalVersions = list.length;
+
+  return `
+    <div class="space-y-4">
+      <div class="text-xs font-semibold text-sky-800">
+        Tổng cộng ${totalVersions} bản đã gửi (sắp xếp từ mới tới cũ)
+      </div>
+      ${list.map((sub, vIdx) => {
+        const versionNum = totalVersions - vIdx;
+        const isLatest = vIdx === 0;
+        const displayTime = formatSavedTime(sub.serverTimestamp || sub.submittedAt) || '—';
+        const totalCnt = sub.totalCount ?? orderedIds.length;
+        const compCnt = sub.completedCount ?? orderedIds.filter(id => ((sub.snapshot && sub.snapshot[id] && sub.snapshot[id].text) || '').trim().length > 0).length;
+        const isComplete = compCnt >= totalCnt && totalCnt > 0;
+
+        const rowsHtml = orderedIds.map((id, idx) => {
+          const item = state.items[id] || {};
+          const snapItem = (sub.snapshot && sub.snapshot[id]) || { text: '', note: '' };
+          const referenceText = item.source
+            ? escapeHtml(toSentenceCase(stripLeadingNumber(item.source)))
+            : '<span class="text-slate-400">—</span>';
+          const translatedText = snapItem.text
+            ? escapeHtml(stripLeadingNumber(snapItem.text))
+            : '<em class="text-slate-400">Trống</em>';
+          const noteText = snapItem.note
+            ? escapeHtml(snapItem.note)
+            : '<span class="text-slate-400">—</span>';
+
+          return `
+            <tr class="border-b border-sky-200 hover:bg-sky-50/40">
+              <td class="border-r border-sky-200 py-2.5 px-3 font-bold text-sky-900 align-middle w-14 text-center bg-sky-50/30">${idx + 1}</td>
+              <td class="border-r border-sky-200 py-2.5 px-3 text-slate-700 text-left align-middle w-[35%] whitespace-pre-wrap">${referenceText}</td>
+              <td class="border-r border-sky-200 py-2.5 px-3 text-sky-950 font-medium text-left align-middle w-[38%] whitespace-pre-wrap">${translatedText}</td>
+              <td class="py-2.5 px-3 text-slate-700 text-left align-middle whitespace-pre-wrap">${noteText}</td>
+            </tr>
+          `;
+        }).join('');
+
+        return `
+          <details ${isLatest ? 'open' : ''} class="bg-white rounded-2xl border ${isLatest ? 'border-sky-300' : 'border-sky-200'} shadow-sm overflow-hidden">
+            <summary class="cursor-pointer list-none px-5 py-3.5 bg-sky-100/70 hover:bg-sky-100 flex flex-wrap items-center justify-between gap-2 transition">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-lg text-xs font-bold ${isLatest ? 'bg-sky-500 text-white' : 'bg-white text-sky-900 border border-sky-200'}">
+                  Bản #${versionNum}${isLatest ? ' • Mới nhất' : ''}
+                </span>
+                <span class="text-sm font-bold text-sky-950">${escapeHtml(getSubmissionDisplayName(sub))}</span>
+                ${sub.submittedByEmail ? `<span class="text-xs font-mono text-sky-700">(${escapeHtml(sub.submittedByEmail)})</span>` : ''}
+                <span class="text-xs text-slate-600">• Lúc: <strong class="text-sky-900">${displayTime}</strong></span>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap">
+                ${isComplete ? `
+                  <button type="button" onclick="event.preventDefault(); event.stopPropagation(); downloadSubmittedTranslationExcel('${escapeAttr(sub.id)}')" class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-sky-300 bg-white hover:bg-sky-50 text-sky-900 transition">
+                    Tải Excel
+                  </button>
+                ` : ''}
+                <span class="px-2.5 py-0.5 text-xs font-bold rounded-full ${isComplete ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}">
+                  ${compCnt}/${totalCnt} mục
+                </span>
+              </div>
+            </summary>
+            <div class="overflow-x-auto border-t border-sky-200">
+              <table class="w-full border-collapse text-sm">
+                <thead>
+                  <tr class="bg-sky-100/80 text-sky-950 border-b border-sky-200 text-xs uppercase tracking-wider font-bold">
+                    <th class="border-r border-sky-200 py-2.5 px-3 text-center align-middle w-14">STT</th>
+                    <th class="border-r border-sky-200 py-2.5 px-3 text-left align-middle">TIẾNG ANH</th>
+                    <th class="border-r border-sky-200 py-2.5 px-3 text-left align-middle">TIẾNG VIỆT</th>
+                    <th class="py-2.5 px-3 text-left align-middle">GHI CHÚ</th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+            </div>
+          </details>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
 function buildBackSubmittedListHTML(submissionsList) {
   const list = Array.isArray(submissionsList) ? submissionsList : [];
   if (list.length === 0) {
