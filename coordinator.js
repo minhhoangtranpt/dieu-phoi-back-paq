@@ -825,15 +825,6 @@ async function setSynthesisMode(mode) {
   renderCoordinatorPage();
 }
 
-function setForwardSubTab(subTab) {
-  if (state.forwardSubTab === 'synthesis' && subTab !== 'synthesis') {
-    flushAutoSaveSynthesis();
-  }
-  state.activeTab = 'forward';
-  state.forwardSubTab = subTab || 'overview';
-  renderCoordinatorPage();
-}
-
 function setBackSubTab(subTab) {
   state.activeTab = 'back';
   state.backSubTab = subTab || 'overview';
