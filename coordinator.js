@@ -23,7 +23,6 @@ import {
   getFirestore,
   doc,
   setDoc,
-  deleteDoc,
   onSnapshot,
   collection,
   getDocs,
@@ -61,7 +60,7 @@ const TAB_META = {
   forward:  { label: 'DỊCH XUÔI' },
   back:     { label: 'DỊCH NGƯỢC' },
   expert:   { label: 'ĐÁNH GIÁ CHUYÊN GIA' },
-  accounts: { label: 'Quản lý Tài khoản' }
+  accounts: { label: 'QUẢN LÝ TÀI KHOẢN' }
 };
 
 const INVITE_LINK_ITEMS = [
@@ -163,6 +162,7 @@ function createEmptyItemsMap() {
 const state = {
   currentUser: null,
   sidebarCollapsed: false,
+  openInviteMenuKey: null,
   activeTab: 'forward',
   forwardSubTab: 'overview',      // 'overview' | 'submitted' | 'synthesis'
   backSubTab: 'overview',         // 'overview' | 'submitted'
@@ -971,46 +971,68 @@ function renderSidebarInviteLinks() {
   container.innerHTML = INVITE_LINK_ITEMS.map(item => {
     const url = state.inviteLinks[item.key] || '';
     const hasLink = url.length > 0;
+    const isMenuOpen = state.openInviteMenuKey === item.key;
+
     return `
-      <div class="rounded-xl border border-sky-100 bg-sky-50/40 p-2.5 space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-1.5 min-w-0">
-            <span class="w-2 h-2 rounded-full shrink-0 ${hasLink ? 'bg-emerald-500' : 'bg-slate-300'}"></span>
-            <span class="text-xs font-bold text-sky-950 truncate">${escapeHtml(item.label)}</span>
-          </div>
-          <span class="text-[10px] font-semibold ${hasLink ? 'text-emerald-700' : 'text-slate-400'} shrink-0">
-            ${hasLink ? 'Đã gắn link' : 'Chưa có'}
-          </span>
+      <div class="relative flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl border border-sky-100 bg-sky-50/40">
+        <div class="flex items-center gap-1.5 min-w-0" title="${escapeAttr(hasLink ? url : 'Chưa gắn link')}">
+          <span class="w-2 h-2 rounded-full shrink-0 ${hasLink ? 'bg-emerald-500' : 'bg-slate-300'}"></span>
+          <span class="text-xs font-bold text-sky-950 truncate">${escapeHtml(item.label)}</span>
         </div>
-        ${hasLink ? `
-          <div title="${escapeAttr(url)}" class="text-[11px] font-mono text-slate-500 truncate px-2 py-1 rounded-lg bg-white border border-sky-100">
-            ${escapeHtml(url)}
-          </div>
-        ` : ''}
-        <div class="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onclick="openInviteLinkModal('${item.key}')"
-            class="px-2.5 py-1.5 text-xs font-semibold rounded-lg transition ${BTN.editCompact}"
-          >
-            Sửa
-          </button>
+        <div class="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onclick="copyInviteLink('${item.key}')"
-            class="px-2.5 py-1.5 text-xs font-semibold rounded-lg transition ${BTN.copy}"
+            title="${escapeAttr(hasLink ? 'Sao chép link: ' + url : 'Sao chép link')}"
+            class="px-2 py-1 text-[11px] font-semibold rounded-lg transition ${BTN.copy}"
           >
             Sao chép
           </button>
+          <button
+            type="button"
+            onclick="toggleInviteLinkMenu('${item.key}', event)"
+            aria-expanded="${isMenuOpen ? 'true' : 'false'}"
+            title="Tùy chọn"
+            class="w-6 h-6 rounded-lg border border-sky-200 bg-white hover:bg-sky-50 text-sky-800 text-xs font-bold flex items-center justify-center transition"
+          >
+            ⋯
+          </button>
         </div>
+        ${isMenuOpen ? `
+          <div
+            onclick="event.stopPropagation()"
+            class="absolute right-1 top-full mt-1 z-30 min-w-[100px] bg-white rounded-xl border border-sky-200 shadow-lg p-1"
+          >
+            <button
+              type="button"
+              onclick="openInviteLinkModal('${item.key}')"
+              class="w-full text-left px-2.5 py-1.5 text-xs font-semibold rounded-lg transition ${BTN.editCompact}"
+            >
+              Sửa
+            </button>
+          </div>
+        ` : ''}
       </div>
     `;
   }).join('');
 }
 
+function toggleInviteLinkMenu(key, event) {
+  if (event && typeof event.stopPropagation === 'function') {
+    event.stopPropagation();
+  }
+  state.openInviteMenuKey = state.openInviteMenuKey === key ? null : key;
+  renderSidebarInviteLinks();
+}
+
 function openInviteLinkModal(key) {
   const meta = INVITE_LINK_ITEMS.find(x => x.key === key);
   if (!meta) return;
+
+  if (state.openInviteMenuKey) {
+    state.openInviteMenuKey = null;
+    renderSidebarInviteLinks();
+  }
 
   const titleEl = document.getElementById('invite-link-modal-title');
   const keyEl = document.getElementById('invite-link-key');
@@ -2838,7 +2860,7 @@ function renderAccountsSection() {
     <div class="space-y-4">
       <div class="bg-white rounded-2xl px-5 py-3.5 border border-sky-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2.5">
-          <h2 class="text-lg font-bold text-sky-950">Quản lý Tài khoản</h2>
+          <h2 class="text-lg font-bold text-sky-950">QUẢN LÝ TÀI KHOẢN</h2>
           <span class="px-2.5 py-0.5 text-sm font-bold rounded-full bg-sky-100 text-sky-800 border border-sky-200">
             ${list.length} tài khoản
           </span>
@@ -2863,7 +2885,6 @@ function renderAccountsSection() {
                 ${list.map(acc => {
                   const fullName = formatFullNameWithDegree(acc.name, acc.degree) || acc.email || '—';
                   const lastAccess = formatSavedTime(acc.lastAccessAt) || '—';
-                  const isCoord = isCoordinatorAccount(acc);
                   return `
                     <tr class="hover:bg-sky-50/40 transition">
                       <td class="px-4 py-3 align-middle">
@@ -2872,7 +2893,7 @@ function renderAccountsSection() {
                       </td>
                       <td class="px-4 py-3 align-middle font-mono text-xs text-slate-700">${escapeHtml(acc.email || '—')}</td>
                       <td class="px-4 py-3 align-middle text-xs text-slate-700">${escapeHtml(lastAccess)}</td>
-                      <td class="px-4 py-3 text-center align-middle whitespace-nowrap space-x-1.5">
+                      <td class="px-4 py-3 text-center align-middle whitespace-nowrap">
                         <button
                           type="button"
                           onclick="openAccountViewModal('${escapeAttr(acc.id)}')"
@@ -2880,15 +2901,6 @@ function renderAccountsSection() {
                         >
                           Xem thông tin
                         </button>
-                        ${!isCoord ? `
-                          <button
-                            type="button"
-                            onclick="confirmDeleteAccount('${escapeAttr(acc.id)}')"
-                            class="px-3 py-1.5 text-xs font-semibold rounded-lg transition ${BTN.danger}"
-                          >
-                            Xóa
-                          </button>
-                        ` : ''}
                       </td>
                     </tr>
                   `;
@@ -3235,32 +3247,6 @@ function openAccountViewModal(accId) {
   setTxt('view-acc-org', acc.org || '—');
   setTxt('view-acc-email', acc.email || '—');
   openModal('account-view-modal');
-}
-
-function confirmDeleteAccount(accId) {
-  const acc = state.accounts.find(a => a.id === accId);
-  if (!acc) return;
-  if (isCoordinatorAccount(acc)) {
-    showToast('Không thể xóa tài khoản Điều phối viên mặc định.', 'error');
-    return;
-  }
-  const displayName = formatFullNameWithDegree(acc.name, acc.degree) || acc.email;
-  openConfirmDialog(
-    'Xác nhận xóa tài khoản',
-    `Bạn có chắc chắn muốn xóa hồ sơ tài khoản "${displayName}" (${acc.email})?\nLịch sử các bản đã gửi vẫn được lưu trữ an toàn.`,
-    async () => {
-      if (!isCloudReady()) return;
-      try {
-        await deleteDoc(getAccountDoc(accId));
-        state.accounts = state.accounts.filter(a => a.id !== accId);
-        renderCoordinatorPage();
-        showToast(`Đã xóa tài khoản ${displayName}.`, 'info');
-      } catch (err) {
-        console.error('Delete account error:', err);
-        showToast('Không thể xóa tài khoản. Vui lòng thử lại.', 'error');
-      }
-    }
-  );
 }
 
 function openSubmittedModal(type = 'forward', filterKey = 'ALL') {
@@ -3625,6 +3611,7 @@ Object.assign(window, {
   openProfileEditModal,
   handleProfileEditSubmit,
   toggleSidebar,
+  toggleInviteLinkMenu,
   openInviteLinkModal,
   handleInviteLinkSubmit,
   copyInviteLink,
@@ -3652,7 +3639,6 @@ Object.assign(window, {
   openOriginalPreviewModal,
   openExportModal,
   openAccountViewModal,
-  confirmDeleteAccount,
   openSubmittedModal,
   switchSubmittedModalFilter,
   downloadSubmittedForwardExcel,
@@ -3662,6 +3648,13 @@ Object.assign(window, {
   exportBackSummaryExcel,
   exportExpertSummaryExcel,
   exportJSON
+});
+
+document.addEventListener('click', () => {
+  if (state.openInviteMenuKey) {
+    state.openInviteMenuKey = null;
+    renderSidebarInviteLinks();
+  }
 });
 
 if (document.readyState === 'loading') {
